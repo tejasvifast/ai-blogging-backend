@@ -1,8 +1,9 @@
 import rateLimit, { type Options, type RateLimitRequestHandler } from 'express-rate-limit'
 import { RedisStore } from 'rate-limit-redis'
+import { timingSafeEqual } from 'node:crypto'
 import type { Request } from 'express'
 import { redis } from '../config/redis'
-import { isTest } from '../config/env'
+import { env, isProd, isTest } from '../config/env'
 import { TooManyRequestsError } from '../utils/errors'
 
 /**
@@ -10,11 +11,29 @@ import { TooManyRequestsError } from '../utils/errors'
  * (critical on a horizontally-scaled deploy). In tests we skip Redis and use
  * the in-memory store so specs don't need a live server.
  */
+const isLoopback = (ip?: string): boolean =>
+  ip === '::1' || ip === '127.0.0.1' || ip === '::ffff:127.0.0.1'
+
+/**
+ * The Next.js server sends `x-internal-key: REVALIDATE_SECRET` on its SSR
+ * fetches. Without this every visitor's page render would share the frontend
+ * server's single IP budget.
+ */
+export function isInternalRequest(req: Pick<Request, 'get'>): boolean {
+  const key = req.get('x-internal-key')
+  if (!key) return false
+  const a = Buffer.from(key)
+  const b = Buffer.from(env.REVALIDATE_SECRET)
+  return a.length === b.length && timingSafeEqual(a, b)
+}
+
 function makeLimiter(opts: {
   windowMs: number
   max: number
   prefix: string
   byUser?: boolean
+  skipLoopbackInDev?: boolean
+  skipInternal?: boolean
 }): RateLimitRequestHandler {
   const config: Partial<Options> = {
     windowMs: opts.windowMs,
@@ -26,6 +45,11 @@ function makeLimiter(opts: {
       if (opts.byUser && req.user?.id) return `u:${req.user.id}`
       return `ip:${req.ip ?? 'unknown'}`
     },
+    // Locally the browser and Next.js SSR all arrive from ::1, so one admin
+    // session with polling burns the whole IP budget.
+    skip: (req: Request) =>
+      (opts.skipInternal === true && isInternalRequest(req)) ||
+      (opts.skipLoopbackInDev === true && !isProd && isLoopback(req.ip)),
     handler: (_req, _res, next) => {
       next(new TooManyRequestsError())
     },
@@ -59,9 +83,11 @@ export const aiGenerateLimiter = makeLimiter({
   byUser: true,
 })
 
-/** Global fallback — 100 requests / 15 minutes. */
+/** Global fallback — 300 requests / 15 minutes per IP (localhost exempt in dev). */
 export const generalLimiter = makeLimiter({
   windowMs: 15 * 60 * 1000,
-  max: 100,
+  max: 300,
   prefix: 'general',
+  skipLoopbackInDev: true,
+  skipInternal: true,
 })

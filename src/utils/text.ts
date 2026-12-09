@@ -2,7 +2,8 @@ import slugifyLib from 'slugify'
 
 /** URL-safe slug: lowercased, stripped of punctuation. */
 export function toSlug(input: string): string {
-  return slugifyLib(input, { lower: true, strict: true, trim: true })
+  // Drop currency symbols first — slugify spells them out ("₹" → "indian-rupee").
+  return slugifyLib(input.replace(/\p{Sc}/gu, ''), { lower: true, strict: true, trim: true })
 }
 
 /** ~200 wpm reading estimate in minutes, floored at 1. */

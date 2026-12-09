@@ -18,6 +18,7 @@ import { publicCategoryRouter, adminCategoryRouter } from './modules/categories/
 import { publicTagRouter, adminTagRouter } from './modules/tags/tags.routes'
 import { adminAiRouter } from './modules/ai/ai.routes'
 import { adminSchedulerRouter } from './modules/scheduler/scheduler.routes'
+import { adminCampaignRouter } from './modules/campaigns/campaigns.routes'
 import { adminRevalidationRouter } from './modules/revalidation/revalidation.routes'
 import { newsletterRouter } from './modules/newsletter/newsletter.routes'
 import { sitemapRouter } from './modules/sitemap/sitemap.routes'
@@ -90,6 +91,7 @@ export function createApp(): Application {
   app.use('/admin/tags', adminTagRouter)
   app.use('/admin/ai', adminAiRouter)
   app.use('/admin/scheduler', adminSchedulerRouter)
+  app.use('/admin/campaigns', adminCampaignRouter)
   app.use('/admin/revalidate', adminRevalidationRouter)
 
   app.get('/', (_req, res) => {

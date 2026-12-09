@@ -9,6 +9,7 @@ import {
   SCHEDULER_QUEUE,
   JOB_PUBLISH_SCHEDULED,
   JOB_CLEANUP_DRAFTS,
+  JOB_CAMPAIGN_RESEARCH,
   registerMaintenanceSchedules,
 } from './scheduler.queue'
 import { logger } from '../config/logger'
@@ -18,6 +19,12 @@ import { generateArticle } from '../modules/ai/ai.service'
 import { runPublishScheduled } from '../modules/scheduler/jobs/publishScheduled.job'
 import { runCleanupDrafts } from '../modules/scheduler/jobs/cleanupDrafts.job'
 import { syncCronJobs, recordCronRun } from '../modules/scheduler/scheduler.service'
+import {
+  runCampaignResearch,
+  markItemGenerating,
+  markItemGenerated,
+  markItemFailed,
+} from '../modules/campaigns/campaigns.service'
 
 /**
  * Standalone worker process (npm run worker). Kept separate from the web server
@@ -38,6 +45,13 @@ async function processGeneratePost(
     attempt: job.attemptsMade + 1,
   })
 
+  // Campaign items can be cancelled after their delayed job was queued.
+  const itemId = job.data.campaignItemId
+  if (itemId && !(await markItemGenerating(itemId))) {
+    logger.info('campaign item no longer active — skipping', { jobId: job.id, itemId })
+    return { postId: '', slug: '', status: 'SKIPPED' }
+  }
+
   const result = await generateArticle({
     topic: job.data.topic,
     categoryId: job.data.categoryId,
@@ -47,12 +61,16 @@ async function processGeneratePost(
     ...(job.data.contentModel ? { contentModel: job.data.contentModel } : {}),
     ...(job.data.autoPublish !== undefined ? { autoPublish: job.data.autoPublish } : {}),
     ...(job.data.cronJobId ? { cronJobId: job.data.cronJobId } : {}),
+    ...(job.data.angle ? { angle: job.data.angle } : {}),
+    ...(job.data.scheduledFor ? { scheduledFor: new Date(job.data.scheduledFor) } : {}),
+    ...(itemId ? { campaignItemId: itemId } : {}),
   })
 
   // Update CronJob run stats when this generation was cron-triggered.
   if (job.data.source === 'cron' && job.data.cronJobId) {
     await recordCronRun(job.data.cronJobId, 'SUCCESS')
   }
+  if (itemId) await markItemGenerated(itemId, result.postId, result.status)
 
   return { postId: result.postId, slug: result.slug, status: result.status }
 }
@@ -64,6 +82,8 @@ async function processScheduler(job: Job): Promise<unknown> {
       return runPublishScheduled()
     case JOB_CLEANUP_DRAFTS:
       return runCleanupDrafts()
+    case JOB_CAMPAIGN_RESEARCH:
+      return runCampaignResearch((job.data as { campaignId: string }).campaignId)
     default:
       logger.warn('unknown scheduler job', { name: job.name })
       return null
@@ -99,6 +119,9 @@ async function main(): Promise<void> {
       job.attemptsMade >= (job.opts.attempts ?? 1)
     ) {
       void recordCronRun(job.data.cronJobId, 'FAILED')
+    }
+    if (job?.data?.campaignItemId && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+      void markItemFailed(job.data.campaignItemId, err.message)
     }
   })
   postGenWorker.on('error', (err) => logger.error('worker error', { error: err.message }))

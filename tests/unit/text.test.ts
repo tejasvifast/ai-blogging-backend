@@ -7,6 +7,10 @@ describe('toSlug', () => {
   it('strips punctuation (and maps & → "and")', () => {
     expect(toSlug('C++ & Rust: A Guide!')).toBe('c-and-rust-a-guide')
   })
+  it('drops currency symbols instead of spelling them out', () => {
+    expect(toSlug('Best Laptops Under ₹40,000 in India')).toBe('best-laptops-under-40000-in-india')
+    expect(toSlug('Phones under $500')).toBe('phones-under-500')
+  })
 })
 
 describe('readingTimeMinutes', () => {

@@ -8,7 +8,7 @@ import { toSlug, readingTimeMinutes, deriveExcerpt } from '../../utils/text'
 import { generate } from './providers'
 import type { AIProviderName, GenerateResult } from './providers/types'
 import { estimateCost } from './cost'
-import { buildSystemPrompt } from './prompts/system'
+import { buildSystemPrompt, dateContext } from './prompts/system'
 import { OUTLINE_SYSTEM, outlinePrompt, type ArticleOutline } from './prompts/outline.prompt'
 import { sectionPrompt, introPrompt } from './prompts/article.prompt'
 import { SEO_SYSTEM, seoPrompt, type SeoMetadata } from './prompts/seo.prompt'
@@ -29,6 +29,12 @@ export interface GenerateArticleInput {
   autoPublish?: boolean
   /** When triggered by a cron job, links the GenerationLog back to it. */
   cronJobId?: string
+  /** Trending angle from campaign research — steers the outline and voice. */
+  angle?: string
+  /** Campaign slot: future → SCHEDULED for this time, past → PUBLISHED now. */
+  scheduledFor?: Date
+  /** Campaign item this post fills (recorded in GenerationLog metadata). */
+  campaignItemId?: string
 }
 
 /** Accumulates token usage + cost across every call in the pipeline. */
@@ -77,7 +83,10 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
 }> {
   const startedAt = Date.now()
   const usage = new UsageTracker()
-  const system = buildSystemPrompt()
+  const angleNote = input.angle
+    ? `ARTICLE ANGLE (stay on this; it's what readers are searching for right now):\n${input.angle}`
+    : undefined
+  const system = buildSystemPrompt(angleNote)
   const contentModel = input.contentModel // undefined → provider default
 
   // Validate the category up front so we fail before spending tokens.
@@ -92,8 +101,8 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     const outlineRes = usage.record(
       await generate({
         provider: input.provider,
-        system: OUTLINE_SYSTEM,
-        messages: outlinePrompt(input.topic),
+        system: `${OUTLINE_SYSTEM}\n\n${dateContext()}`,
+        messages: outlinePrompt(input.topic, input.angle),
         maxTokens: 1500,
       }),
     )
@@ -110,7 +119,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         model: contentModel,
         system,
         messages: introPrompt(input.topic, outline.h1),
-        maxTokens: 400,
+        maxTokens: 250,
         temperature: 0.9,
       }),
       ...outline.sections.map((section) =>
@@ -119,7 +128,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           model: contentModel,
           system,
           messages: sectionPrompt({ topic: input.topic, h1: outline.h1, section, allH2s }),
-          maxTokens: 900,
+          maxTokens: 700,
           temperature: 0.85,
         }),
       ),
@@ -135,8 +144,8 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           provider: input.provider,
           model: contentModel,
           system,
-          messages: faqPrompt(input.topic, outline.faqs),
-          maxTokens: 900,
+          messages: faqPrompt(input.topic, outline.faqs.slice(0, 3)),
+          maxTokens: 500,
           temperature: 0.8,
         }),
       )
@@ -159,7 +168,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     const seoRes = usage.record(
       await generate({
         provider: input.provider,
-        system: SEO_SYSTEM,
+        system: `${SEO_SYSTEM}\n\n${dateContext()}`,
         messages: seoPrompt(input.topic, content),
         maxTokens: 500,
       }),
@@ -182,7 +191,10 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
 
     // ── Step 6: Persist ──────────────────────────────────────
     const slug = await uniqueSlug(outline.h1)
-    const publish = input.autoPublish === true
+    const scheduledFor =
+      input.scheduledFor && input.scheduledFor.getTime() > Date.now() ? input.scheduledFor : null
+    const scheduled = scheduledFor !== null
+    const publish = !scheduled && (input.autoPublish === true || Boolean(input.scheduledFor))
     const primaryModel = contentModel ?? outlineRes.model
     const provider = input.provider ?? outlineRes.provider
 
@@ -197,12 +209,18 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         keywords: (seo.keywords ?? []).slice(0, 12),
         coverImage: cover?.url ?? null,
         coverImageAlt: cover?.alt ?? null,
-        status: publish ? PostStatus.PUBLISHED : PostStatus.DRAFT,
+        coverImageCredit: cover?.credit ?? null,
+        status: scheduled
+          ? PostStatus.SCHEDULED
+          : publish
+            ? PostStatus.PUBLISHED
+            : PostStatus.DRAFT,
         isAIGenerated: true,
         aiProvider: provider,
         aiModel: primaryModel,
         readingTime: readingTimeMinutes(content),
         publishedAt: publish ? new Date() : null,
+        scheduledFor,
         author: { connect: { id: input.authorId } },
         category: { connect: { id: input.categoryId } },
         ...(input.tagIds?.length
@@ -230,6 +248,8 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           modelsUsed: Array.from(usage.models),
           sections: outline.sections.length,
           hadCoverImage: Boolean(cover),
+          ...(input.angle ? { angle: input.angle } : {}),
+          ...(input.campaignItemId ? { campaignItemId: input.campaignItemId } : {}),
         } satisfies Prisma.InputJsonValue,
       },
     })
@@ -259,7 +279,10 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           cost: usage.cost,
           durationMs: Date.now() - startedAt,
           error: err instanceof Error ? err.message : String(err),
-          metadata: { topic: input.topic } satisfies Prisma.InputJsonValue,
+          metadata: {
+            topic: input.topic,
+            ...(input.campaignItemId ? { campaignItemId: input.campaignItemId } : {}),
+          } satisfies Prisma.InputJsonValue,
         },
       })
       .catch((e) => logger.error('failed to write GenerationLog', { error: String(e) }))

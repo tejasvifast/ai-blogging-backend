@@ -37,8 +37,8 @@ class AnthropicProvider implements AIProvider {
       model,
       max_tokens: maxTokens,
       ...(params.system ? { system: params.system } : {}),
-      // temperature is accepted on Haiku 4.5; harmless to omit when undefined.
-      ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+      // API version 2026-10-21 (SDK ≥1.x) rejects `temperature`, so it's
+      // deliberately not forwarded; only the OpenAI provider uses it.
       messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
     })
 

@@ -27,9 +27,15 @@ const globalForPrisma = globalThis as unknown as {
 export const prisma = globalForPrisma.prisma ?? createPrismaClient()
 
 // Route Prisma's internal logs through Winston.
-prisma.$on('error', (e: Prisma.LogEvent) =>
-  logger.error('prisma error', { target: e.target, message: e.message }),
-)
+// Neon's pooler drops idle connections ("kind: Closed"); Prisma reconnects on
+// the next query, so log those as warnings rather than errors.
+prisma.$on('error', (e: Prisma.LogEvent) => {
+  if (e.message.includes('kind: Closed')) {
+    logger.warn('prisma idle connection closed (will reconnect)', { target: e.target })
+    return
+  }
+  logger.error('prisma error', { target: e.target, message: e.message })
+})
 if (isDev) {
   prisma.$on('warn', (e: Prisma.LogEvent) => logger.warn('prisma warn', { message: e.message }))
   prisma.$on('query', (e: Prisma.QueryEvent) =>

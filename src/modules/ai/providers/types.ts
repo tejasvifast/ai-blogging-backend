@@ -11,7 +11,7 @@ export interface GenerateParams {
   /** Provider-specific model id. Falls back to the provider default. */
   model?: string | undefined
   maxTokens?: number | undefined
-  /** Only sent to models that support sampling (Haiku 4.5, GPT-4o-mini). */
+  /** Only forwarded by the OpenAI provider (Anthropic API 2026-10-21 rejects it). */
   temperature?: number | undefined
 }
 

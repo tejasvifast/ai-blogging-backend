@@ -2,7 +2,7 @@ import type { ChatMessage } from '../providers/types'
 import type { OutlineSection } from './outline.prompt'
 
 /**
- * Prompt to write one H2 section (300-400 words) in the article's voice.
+ * Prompt to write one H2 section (~150-250 words) in the article's voice.
  * The full outline is passed as context so sections don't repeat each other.
  */
 export function sectionPrompt(args: {
@@ -24,24 +24,24 @@ Write the section for this heading only:
 ${section.h3s.length ? `Cover these sub-points as H3 subsections:\n${section.h3s.map((h) => `### ${h}`).join('\n')}` : ''}
 
 Rules:
-- 300-400 words for this section.
-- Return Markdown starting with the "## ${section.h2}" heading.
-- Include the H3 subheadings above where they fit.
-- Weave in a concrete example or number.
-- Do not write an intro or conclusion for the whole article — just this section.`,
+- 150-250 words (up to 350 only if there are several H3s). Shorter is better when nothing is lost.
+- Return Markdown starting with the "## ${section.h2}" heading, using the H3s above.
+- First sentence makes the section's main point. Then back it up with specifics.
+- Use a list or table if you're comparing items, listing specs or giving steps.
+- Don't repeat what other sections cover, don't end with a summary sentence, and don't write an intro or conclusion for the whole article.`,
     },
   ]
 }
 
-/** Prompt for the article intro (hook, ~120 words, no heading). */
+/** Prompt for the article intro (direct answer first, ~50-80 words, no heading). */
 export function introPrompt(topic: string, h1: string): ChatMessage[] {
   return [
     {
       role: 'user',
-      content: `Write an opening hook for an article titled "${h1}" about "${topic}".
-- ~100-130 words, no heading.
-- Open with something surprising, a question, or a short personal anecdote.
-- Set up what the reader will get out of the piece without listing it mechanically.
+      content: `Write the opening for an article titled "${h1}" about "${topic}".
+- 50-80 words, no heading, 1-2 short paragraphs.
+- The first sentence gives the reader the direct answer or key takeaway.
+- Then say in one sentence what the article covers. No anecdotes, no rhetorical questions.
 - Return Markdown (plain paragraphs).`,
     },
   ]

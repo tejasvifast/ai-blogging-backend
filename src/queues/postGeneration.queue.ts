@@ -13,9 +13,15 @@ export interface GeneratePostJobData {
   provider?: AIProviderName
   contentModel?: string
   autoPublish?: boolean
-  /** Where the job came from — for auditing cron vs manual generation. */
-  source: 'manual' | 'cron'
+  /** Where the job came from — for auditing cron vs manual vs campaign generation. */
+  source: 'manual' | 'cron' | 'campaign'
   cronJobId?: string
+  /** Campaign item this job fills; the worker skips it if the item was cancelled. */
+  campaignItemId?: string
+  /** Trending angle from campaign research. */
+  angle?: string
+  /** ISO time the post should go live (campaign slot). */
+  scheduledFor?: string
 }
 
 export interface GeneratePostJobResult {

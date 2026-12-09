@@ -7,6 +7,8 @@ export const SCHEDULER_QUEUE = 'scheduler'
 /** Fixed maintenance job names processed by the worker. */
 export const JOB_PUBLISH_SCHEDULED = 'publish-scheduled'
 export const JOB_CLEANUP_DRAFTS = 'cleanup-drafts'
+/** One-off: research trending ideas for a topic campaign. */
+export const JOB_CAMPAIGN_RESEARCH = 'campaign-research'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const schedulerQueue = new Queue(SCHEDULER_QUEUE, {
