@@ -175,3 +175,81 @@ model Newsletter {
   unsubToken  String   @unique
   createdAt   DateTime @default(now())
 }
+
+// ── Topic campaigns ────────────────────────────────────────────
+// Admin pastes a seed topic → research finds trending angles → one AI post
+// per (day × time slot) is generated ahead of its slot and auto-published.
+
+enum CampaignStatus {
+  RESEARCHING
+  READY
+  SCHEDULED
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+enum ResearchMode {
+  WEB_SEARCH
+  GOOGLE_TRENDS
+  /// Admin supplies the topics; no research step.
+  MANUAL
+}
+
+enum CampaignItemStatus {
+  PENDING
+  GENERATING
+  SCHEDULED
+  PUBLISHED
+  FAILED
+  CANCELLED
+}
+
+model TopicCampaign {
+  id           String         @id @default(cuid())
+  seedTopic    String
+  researchMode ResearchMode
+  geo          String         @default("IN")
+  days         Int
+  postsPerDay  Int            @default(4)
+  timeSlots    String[]       @default(["09:00", "13:00", "17:00", "21:00"])
+  timezone     String         @default("Asia/Kolkata")
+  startDate    String? // YYYY-MM-DD in `timezone`; null → today
+  categoryId   String
+  tagIds       String[]
+  provider     String?
+  contentModel String?
+  status       CampaignStatus @default(RESEARCHING)
+  error        String?        @db.Text
+  authorId     String
+  researchMeta Json?
+
+  items CampaignItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model CampaignItem {
+  id          String             @id @default(cuid())
+  campaignId  String
+  campaign    TopicCampaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  position    Int
+  title       String
+  angle       String             @db.Text
+  whyTrending String?            @db.Text
+  sources     Json?
+  slotAt      DateTime?
+  status      CampaignItemStatus @default(PENDING)
+  postId      String?
+  error       String?            @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([campaignId, position])
+  @@index([status])
+}
