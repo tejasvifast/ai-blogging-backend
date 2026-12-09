@@ -61,6 +61,8 @@ model Post {
   content       String  @db.Text
   coverImage    String?
   coverImageAlt String?
+  /// Attribution required by Unsplash's license, e.g. "Photo by X on Unsplash".
+  coverImageCredit String?
 
   // SEO metadata
   metaTitle       String?

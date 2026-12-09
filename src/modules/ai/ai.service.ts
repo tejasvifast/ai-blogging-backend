@@ -209,6 +209,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         keywords: (seo.keywords ?? []).slice(0, 12),
         coverImage: cover?.url ?? null,
         coverImageAlt: cover?.alt ?? null,
+        coverImageCredit: cover?.credit ?? null,
         status: scheduled
           ? PostStatus.SCHEDULED
           : publish
