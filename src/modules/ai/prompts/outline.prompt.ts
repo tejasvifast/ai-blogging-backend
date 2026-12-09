@@ -15,17 +15,21 @@ export interface ArticleOutline {
 }
 
 /** Instructs the model to return an outline matching {@link ArticleOutline}. */
-export function outlinePrompt(topic: string): ChatMessage[] {
+export function outlinePrompt(topic: string, angle?: string): ChatMessage[] {
   return [
     {
       role: 'user',
-      content: `Create a detailed article outline for the topic: "${topic}".
+      content: `Create a tight article outline for the topic: "${topic}".${
+        angle ? `\nAngle to cover (build the whole outline around it): ${angle}` : ''
+      }
 
 Requirements:
-- One compelling H1 title (question or benefit-driven, under 60 chars).
-- 5 to 7 H2 sections that flow logically.
-- 2 to 3 H3 subsections under each H2.
-- 4 to 6 FAQ questions a real reader would ask.
+- H1: specific and benefit-driven, under 60 characters.
+- 4 to 5 H2 sections in a logical order that fully answers what the reader searched for. No "Introduction" or "Conclusion" sections; the last H2 is a short verdict or next step (e.g. "Which one should you buy?").
+- H3s only where a section genuinely has distinct parts (0 to 3 per H2; use [] otherwise). For a "best X" topic, use one H3 per product.
+- No two sections may cover the same ground.
+- No sections that need live data you don't have (today's deals, discounts, stock, exact current prices).
+- 3 FAQ questions real readers ask that the sections don't already answer.
 
 Return ONLY this JSON shape:
 {
