@@ -115,3 +115,25 @@ a 50–80 word direct-answer intro, 3 FAQs, and no invented first-hand claims or
 - Every generation/research prompt includes `dateContext()` (`prompts/system.ts`) — otherwise models write from their training cutoff ("Best phones 2024"). Add it to any new prompt.
 - `@anthropic-ai/sdk` ≥1.x sends API version 2026-10-21, which rejects `temperature` — the Anthropic provider doesn't forward it.
 - `REVALIDATE_SECRET` must match the frontend's for ISR webhooks to authenticate.
+
+## Project status & history
+Full session log (what was built, decided and left open): `docs/claude-session-history.md`.
+Update it when you finish a significant piece of work.
+
+- **Done:** topic campaigns (incl. MANUAL "my topics" daily workflow), concise article
+  prompts, Unsplash covers + credit, rate-limit/422/slug fixes (branch `feature/topic-campaigns`).
+- **Open:** baseline Prisma migration before deploying, deployment (Oracle Always Free VM
+  preferred for API + worker + Redis; Render free sleeps), free AI cover images (not built),
+  duplicate-post cleanup, end-to-end admin UI test.
+
+## Working rules (learned the hard way)
+- **Repos are public — never commit `.env`, keys, or raw Claude transcripts** (they contain
+  secrets). Commit summaries only.
+- `DATABASE_URL` is the **production** Neon branch: AI test posts should be `autoPublish: false`
+  (drafts); never delete data without asking.
+- Run `npm run worker` in the user's own terminal — when started from a Claude session it gets
+  killed under memory pressure, and scheduled posts silently stop.
+- Only `ADMIN_EMAILS` get ADMIN on login; other accounts are EDITOR (no scheduler/deletes).
+  Role is set at sign-in, so re-login after changing it.
+- New prompt? Include `dateContext()`; keep articles concise; no invented first-hand claims.
+- Default branch is `master`; do feature work on a branch.
