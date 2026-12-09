@@ -87,6 +87,8 @@ export const listAdminQuerySchema = z.object({
   ...basePagination,
   featured: boolParam.optional(),
   status: z.nativeEnum(PostStatus).optional(),
+  // Admin dashboard/analytics load up to 100 posts at once.
+  limit: z.coerce.number().int().min(1).max(100).default(10),
 })
 
 export const idParamSchema = z.object({ id: cuid })
