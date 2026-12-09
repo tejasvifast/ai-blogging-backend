@@ -49,7 +49,7 @@ tests/                   # jest
 Each module = `*.routes.ts` → `*.controller.ts` → `*.service.ts` + `*.validator.ts`
 (Zod schemas). Routes attach middleware; controllers are thin (`asyncHandler` wraps
 them); services hold logic + Prisma calls. Modules: `auth`, `posts`, `categories`,
-`tags`, `ai`, `scheduler`, `newsletter`, `revalidation`, `sitemap`, `health`.
+`tags`, `ai`, `scheduler`, `campaigns`, `newsletter`, `revalidation`, `sitemap`, `health`.
 
 ## Routing — IMPORTANT
 Routers mount at **ROOT, no `/api` prefix** (the frontend hardcodes this).
@@ -59,6 +59,7 @@ Routers mount at **ROOT, no `/api` prefix** (the frontend hardcodes this).
 - Admin taxonomy: `POST/PATCH/DELETE /admin/categories/:id?`, same for `/admin/tags`
 - AI: `POST /admin/ai/generate`, `GET /admin/ai/jobs/:id`, `GET /admin/ai/logs`
 - Scheduler (ADMIN): `.../admin/scheduler/cron-jobs*`, `POST /admin/scheduler/maintenance/:task/run`
+- Campaigns (ADMIN/EDITOR): `GET/POST /admin/campaigns`, `GET/DELETE /admin/campaigns/:id`, `PATCH/DELETE .../items/:itemId`, `POST .../items/:itemId/regenerate`, `POST .../:id/schedule`, `POST .../:id/cancel`
 - `POST /admin/revalidate` (ADMIN) — triggers frontend ISR webhook
 
 ## Auth & roles
@@ -91,9 +92,26 @@ SEO → cover image, writes a `Post` (isAIGenerated) and a `GenerationLog`. Poll
 `GET /admin/ai/jobs/:id`. Cron jobs (`CronJob`) enqueue the same pipeline on schedule.
 Without the worker running, jobs stay `waiting`.
 
+## Topic campaigns
+`POST /admin/campaigns` (seed topic + `researchMode` WEB_SEARCH | GOOGLE_TRENDS + days)
+queues a `campaign-research` job on the `scheduler` queue → `research/` finds trending
+angles (Claude `web_search` tool, or `google-trends-api` + LLM), dedupes against existing
+post titles, writes `CampaignItem`s → status READY. After review, `/schedule` assigns
+`slotAt` per item (`schedule.ts`, timezone-aware) and adds one **delayed** `generate-post`
+job per item (`jobId campaign-item-<id>`, runs ~1h before its slot). `generateArticle`
+takes `angle` + `scheduledFor` → saves SCHEDULED, and `publish-scheduled` makes it live.
+Cancel removes delayed jobs and pulls not-yet-live posts back to DRAFT.
+`researchMode: MANUAL` + `topics[]` skips research: items are created directly and the
+campaign starts READY (slots default to 09:00, 11:00, … one per topic, max 8/day).
+
+Article prompts (`modules/ai/prompts/`) target ~1,000–1,300 words: 4–5 H2s of 150–250 words,
+a 50–80 word direct-answer intro, 3 FAQs, and no invented first-hand claims or live-data sections.
+
 ## Gotchas
 - No `/api` prefix — don't add one.
 - Neon: use a pooled URL for the app; `prisma db push` targets whatever `DATABASE_URL`
   points at (currently the `production` branch).
 - AI/cron do nothing unless the worker process is up.
+- Every generation/research prompt includes `dateContext()` (`prompts/system.ts`) — otherwise models write from their training cutoff ("Best phones 2024"). Add it to any new prompt.
+- `@anthropic-ai/sdk` ≥1.x sends API version 2026-10-21, which rejects `temperature` — the Anthropic provider doesn't forward it.
 - `REVALIDATE_SECRET` must match the frontend's for ISR webhooks to authenticate.
