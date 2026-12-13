@@ -1,10 +1,19 @@
 import type { CronJob, Prisma } from '@prisma/client'
 import { prisma } from '../../config/database'
+import { env } from '../../config/env'
 import { logger } from '../../config/logger'
 import { NotFoundError, BadRequestError } from '../../utils/errors'
-import { postGenerationQueue } from '../../queues/postGeneration.queue'
-import { schedulerQueue, JOB_PUBLISH_SCHEDULED, JOB_CLEANUP_DRAFTS } from '../../queues/scheduler.queue'
-import { cronConfigToJobData, type CronGenerationConfig } from './jobs/generatePost.job'
+import { postGenerationQueue, type GeneratePostJobData } from '../../queues/postGeneration.queue'
+import {
+  schedulerQueue,
+  JOB_PUBLISH_SCHEDULED,
+  JOB_CLEANUP_DRAFTS,
+} from '../../queues/scheduler.queue'
+import {
+  cronConfigToJobData,
+  pickCronTopic,
+  type CronGenerationConfig,
+} from './jobs/generatePost.job'
 
 const SCHEDULER_PREFIX = 'cron-'
 const schedulerId = (cronJobId: string) => `${SCHEDULER_PREFIX}${cronJobId}`
@@ -120,7 +129,8 @@ export async function syncCronJobs(): Promise<void> {
       const data = cronConfigToJobData(cron.id, cron.config as unknown as CronGenerationConfig)
       await postGenerationQueue.upsertJobScheduler(
         schedulerId(cron.id),
-        { pattern: cron.cronExpression },
+        // Cron times are wall-clock times in CRON_TIMEZONE (default Asia/Kolkata), not server UTC.
+        { pattern: cron.cronExpression, tz: env.CRON_TIMEZONE },
         { name: 'generate-post', data },
       )
     } catch (err) {
@@ -135,6 +145,19 @@ export async function syncCronJobs(): Promise<void> {
 }
 
 /** Update a CronJob's run stats after one of its generation jobs finishes. */
+/**
+ * Topic for this run of a cron job: with several topics, rotate through them
+ * by the cron's run count (read fresh, so each run gets the next topic).
+ */
+export async function resolveCronTopic(data: GeneratePostJobData): Promise<string> {
+  if (!data.topics?.length || !data.cronJobId) return data.topic
+  const cron = await prisma.cronJob.findUnique({
+    where: { id: data.cronJobId },
+    select: { runCount: true },
+  })
+  return pickCronTopic(data.topics, cron?.runCount ?? 0)
+}
+
 export async function recordCronRun(
   cronJobId: string,
   status: 'SUCCESS' | 'FAILED',

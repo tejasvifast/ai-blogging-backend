@@ -18,7 +18,11 @@ import { connectRedis, disconnectRedis } from '../config/redis'
 import { generateArticle } from '../modules/ai/ai.service'
 import { runPublishScheduled } from '../modules/scheduler/jobs/publishScheduled.job'
 import { runCleanupDrafts } from '../modules/scheduler/jobs/cleanupDrafts.job'
-import { syncCronJobs, recordCronRun } from '../modules/scheduler/scheduler.service'
+import {
+  syncCronJobs,
+  recordCronRun,
+  resolveCronTopic,
+} from '../modules/scheduler/scheduler.service'
 import {
   runCampaignResearch,
   markItemGenerating,
@@ -38,9 +42,12 @@ const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY ?? 2)
 async function processGeneratePost(
   job: Job<GeneratePostJobData, GeneratePostJobResult>,
 ): Promise<GeneratePostJobResult> {
+  // A cron's repeat template carries its whole topic list; pick this run's topic now.
+  const topic = job.data.source === 'cron' ? await resolveCronTopic(job.data) : job.data.topic
+
   logger.info('processing generate-post job', {
     jobId: job.id,
-    topic: job.data.topic,
+    topic,
     source: job.data.source,
     attempt: job.attemptsMade + 1,
   })
@@ -53,7 +60,7 @@ async function processGeneratePost(
   }
 
   const result = await generateArticle({
-    topic: job.data.topic,
+    topic,
     categoryId: job.data.categoryId,
     authorId: job.data.authorId,
     ...(job.data.tagIds ? { tagIds: job.data.tagIds } : {}),
@@ -137,7 +144,9 @@ async function main(): Promise<void> {
   schedulerWorker.on('failed', (job, err) => {
     logger.error('scheduler job failed', { name: job?.name, error: err.message })
   })
-  schedulerWorker.on('error', (err) => logger.error('scheduler worker error', { error: err.message }))
+  schedulerWorker.on('error', (err) =>
+    logger.error('scheduler worker error', { error: err.message }),
+  )
   workers.push(schedulerWorker)
 
   // Register fixed maintenance schedules + sync DB-defined generation crons.

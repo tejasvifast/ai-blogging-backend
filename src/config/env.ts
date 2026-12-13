@@ -65,6 +65,10 @@ const envSchema = z
     RESEND_API_KEY: z.string().optional().default(''),
     FROM_EMAIL: z.string().email().default('noreply@example.com'),
 
+    // ── Scheduler ──────────────────────────────────────────
+    // Timezone for admin cron-job schedules ("0 9 * * *" = 09:00 here).
+    CRON_TIMEZONE: z.string().min(1).default('Asia/Kolkata'),
+
     // ── Google Analytics (GA4 Data API, read-only) ──────────
     GA4_PROPERTY_ID: z.string().optional().default(''),
     GA4_CREDENTIALS_BASE64: z.string().optional().default(''), // base64 service-account JSON

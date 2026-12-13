@@ -16,6 +16,8 @@ export interface GeneratePostJobData {
   /** Where the job came from — for auditing cron vs manual vs campaign generation. */
   source: 'manual' | 'cron' | 'campaign'
   cronJobId?: string
+  /** Cron topic list; the worker rotates through it per run (see pickCronTopic). */
+  topics?: string[]
   /** Campaign item this job fills; the worker skips it if the item was cancelled. */
   campaignItemId?: string
   /** Trending angle from campaign research. */
