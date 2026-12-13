@@ -84,6 +84,7 @@ Copy `.env.example` and fill these in. Env is validated at startup (Zod) — the
 |----------|----------|-------|
 | `NODE_ENV` | — | `development` \| `test` \| `production` |
 | `PORT` | — | default `4000` |
+| `HOST` | — | interface to bind; unset = all. Production uses `127.0.0.1` (behind Nginx) |
 | `FRONTEND_URL` | ✅ | Next.js site URL (CORS + revalidation target) |
 | `API_URL` | ✅ | This API's public URL |
 | `DATABASE_URL` | ✅ | Neon Postgres connection string (`?sslmode=require`) |

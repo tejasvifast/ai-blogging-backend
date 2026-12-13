@@ -12,9 +12,14 @@ async function bootstrap(): Promise<void> {
   await connectRedis()
 
   const app = createApp()
-  const server: Server = app.listen(env.PORT, () => {
-    logger.info(`🚀 API listening on ${env.API_URL} (port ${env.PORT}, ${env.NODE_ENV})`)
-  })
+  const onListen = () => {
+    logger.info(
+      `🚀 API listening on ${env.API_URL} (${env.HOST ?? '*'}:${env.PORT}, ${env.NODE_ENV})`,
+    )
+  }
+  const server: Server = env.HOST
+    ? app.listen(env.PORT, env.HOST, onListen)
+    : app.listen(env.PORT, onListen)
 
   setupGracefulShutdown(server)
 }
