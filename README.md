@@ -203,6 +203,11 @@ tests/                unit/ + integration/
 
 ## ☁️ Deployment
 
+> **Production runs on an Oracle Cloud Always Free VM.** It hosts the API, worker and frontend,
+> with pm2, Nginx and Let's Encrypt. See **[DEPLOYMENT.md](DEPLOYMENT.md)** for the deploy
+> process, environment, database changes, operations and rollback. The Docker, Railway and Render
+> configs below are alternatives that production doesn't currently use.
+
 Includes a multi-stage, non-root **`Dockerfile`**, **`docker-compose.yml`** (local), **`railway.json`**, and **`render.yaml`**.
 
 - **Railway** — deploys via `railway.json` (Dockerfile builder, `/health` check). Add a second service for the worker with start command `node dist/queues/worker.js` and `RUN_MIGRATIONS=false`.

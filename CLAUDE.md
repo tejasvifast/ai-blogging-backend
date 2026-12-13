@@ -120,19 +120,31 @@ a 50–80 word direct-answer intro, 3 FAQs, and no invented first-hand claims or
 Full session log (what was built, decided and left open): `docs/claude-session-history.md`.
 Update it when you finish a significant piece of work.
 
-- **Done:** topic campaigns (incl. MANUAL "my topics" daily workflow), concise article
-  prompts, Unsplash covers + credit, rate-limit/422/slug fixes (branch `feature/topic-campaigns`).
-- **Open:** baseline Prisma migration before deploying, deployment (Oracle Always Free VM
-  preferred for API + worker + Redis; Render free sleeps), free AI cover images (not built),
-  duplicate-post cleanup, end-to-end admin UI test.
+- **Done:**
+  - topic campaigns, including the MANUAL "my topics" daily workflow
+  - concise article prompts
+  - Unsplash covers with credit
+  - rate-limit, 422 and slug fixes (merged to `master`)
+- **Deployed:** an Oracle Always Free VM runs the API, worker and frontend (pm2 + Nginx + Let's Encrypt).
+  - Site: https://techsahi.com, API: https://api.techsahi.com
+  - Process and runbook: **`DEPLOYMENT.md`**
+- **Open:**
+  - baseline Prisma migration
+  - reserve the VM's public IP
+  - free AI cover images (not built)
+  - duplicate-post cleanup
+  - end-to-end admin UI test
 
 ## Working rules (learned the hard way)
 - **Repos are public — never commit `.env`, keys, or raw Claude transcripts** (they contain
   secrets). Commit summaries only.
 - `DATABASE_URL` is the **production** Neon branch: AI test posts should be `autoPublish: false`
   (drafts); never delete data without asking.
-- Run `npm run worker` in the user's own terminal — when started from a Claude session it gets
-  killed under memory pressure, and scheduled posts silently stop.
+- The production worker runs on the VM (pm2 `worker`) and consumes the shared Upstash queues,
+  so don't also run `npm run worker` locally. If you must run one for local testing, run it in
+  the user's own terminal. Started from a Claude session it gets killed under memory pressure.
+- Deploy only via `../oracle-deploy/server/deploy.sh`. It builds `origin/master`, so merge and
+  push first. See `DEPLOYMENT.md`.
 - Only `ADMIN_EMAILS` get ADMIN on login; other accounts are EDITOR (no scheduler/deletes).
   Role is set at sign-in, so re-login after changing it.
 - New prompt? Include `dateContext()`; keep articles concise; no invented first-hand claims.
