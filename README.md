@@ -103,6 +103,7 @@ Copy `.env.example` and fill these in. Env is validated at startup (Zod) — the
 | `DEFAULT_AI_MODEL` | — | default `claude-haiku-4-5-20251001` |
 | `CLOUDINARY_*`, `UNSPLASH_ACCESS_KEY` | — | cover images (optional — degrades gracefully) |
 | `RESEND_API_KEY`, `FROM_EMAIL` | — | newsletter email (optional) |
+| `GA4_PROPERTY_ID`, `GA4_CREDENTIALS_BASE64` | — | Google Analytics stats in the admin panel (optional; base64 service-account JSON with Viewer access) |
 | `ALLOWED_ORIGINS` | — | extra CORS origins (comma-separated) |
 | `BCRYPT_ROUNDS` | — | default `12` |
 | `REVALIDATE_SECRET` | ✅ | ≥16 chars; shared with the frontend `/api/revalidate` |

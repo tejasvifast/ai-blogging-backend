@@ -22,6 +22,7 @@ import { adminCampaignRouter } from './modules/campaigns/campaigns.routes'
 import { adminRevalidationRouter } from './modules/revalidation/revalidation.routes'
 import { newsletterRouter } from './modules/newsletter/newsletter.routes'
 import { sitemapRouter } from './modules/sitemap/sitemap.routes'
+import { adminAnalyticsRouter } from './modules/analytics/analytics.routes'
 
 export function createApp(): Application {
   const app = express()
@@ -93,6 +94,7 @@ export function createApp(): Application {
   app.use('/admin/scheduler', adminSchedulerRouter)
   app.use('/admin/campaigns', adminCampaignRouter)
   app.use('/admin/revalidate', adminRevalidationRouter)
+  app.use('/admin/analytics', adminAnalyticsRouter)
 
   app.get('/', (_req, res) => {
     res.json({ name: 'ai-blogging-backend', status: 'ok', docs: '/api/docs' })

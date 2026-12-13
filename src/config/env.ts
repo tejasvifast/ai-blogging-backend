@@ -65,6 +65,10 @@ const envSchema = z
     RESEND_API_KEY: z.string().optional().default(''),
     FROM_EMAIL: z.string().email().default('noreply@example.com'),
 
+    // ── Google Analytics (GA4 Data API, read-only) ──────────
+    GA4_PROPERTY_ID: z.string().optional().default(''),
+    GA4_CREDENTIALS_BASE64: z.string().optional().default(''), // base64 service-account JSON
+
     // ── Security ───────────────────────────────────────────
     ALLOWED_ORIGINS: csv().default(''),
     BCRYPT_ROUNDS: z.coerce.number().int().min(4).max(15).default(12),
