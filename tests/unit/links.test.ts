@@ -3,6 +3,7 @@ import {
   detectMarket,
   expandBuyLinks,
   keepKnownInternalLinks,
+  retagMarkdown,
   verifyLinks,
   type AffiliateTags,
 } from '../../src/modules/ai/links'
@@ -93,5 +94,40 @@ describe('keepKnownInternalLinks', () => {
     expect(keepKnownInternalLinks(md, ['best-laptops'])).toBe(
       'See [laptops](/blog/best-laptops) and again and fake. [Ext](https://example.com/blog/x)',
     )
+  })
+})
+
+describe('OneLink (US tag only)', () => {
+  it('shows one amazon.com link that Amazon routes to UK and other local stores', () => {
+    const out = expandBuyLinks('Get [[buy:Kindle]].', 'US_UK', { ...noTags, amazonUs: 'us-20' })
+    expect(out).toBe('Get Kindle ([Check price on Amazon](https://www.amazon.com/s?k=Kindle&tag=us-20)).')
+  })
+})
+
+describe('retagMarkdown', () => {
+  const old =
+    'Try Kindle ([Amazon US](https://www.amazon.com/s?k=Kindle) · [Amazon UK](https://www.amazon.co.uk/s?k=Kindle)).'
+
+  it('adds the matching affiliate ID to untagged store links and appends the disclosure', () => {
+    const out = retagMarkdown(old, tags)
+    expect(out).toContain('https://www.amazon.com/s?k=Kindle&tag=us-20')
+    expect(out).toContain('https://www.amazon.co.uk/s?k=Kindle&tag=uk-21')
+    expect(out).toContain('As an Amazon Associate')
+  })
+
+  it('leaves links alone when no ID is set for that store, and never double-tags', () => {
+    const usOnly = retagMarkdown(old, { ...noTags, amazonUs: 'us-20' })
+    expect(usOnly).toContain('https://www.amazon.co.uk/s?k=Kindle)')
+    expect(retagMarkdown(usOnly, { ...noTags, amazonUs: 'us-20' })).toBe(usOnly)
+    expect(retagMarkdown(old, noTags)).toBe(old)
+  })
+
+  it('tags Flipkart and Amazon.in links for India posts', () => {
+    const out = retagMarkdown(
+      '[Amazon.in](https://www.amazon.in/s?k=Redmi) · [Flipkart](https://www.flipkart.com/search?q=Redmi)',
+      tags,
+    )
+    expect(out).toContain('https://www.amazon.in/s?k=Redmi&tag=in-21')
+    expect(out).toContain('https://www.flipkart.com/search?q=Redmi&affid=fk1')
   })
 })

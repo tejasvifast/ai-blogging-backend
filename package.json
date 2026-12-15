@@ -25,6 +25,7 @@
     "indexnow:all": "tsx src/scripts/indexNowAll.ts",
     "seo:notify-all": "tsx src/scripts/indexNowAll.ts",
     "covers:backfill": "tsx src/scripts/backfillCovers.ts",
+    "affiliate:retag": "tsx src/scripts/retagAffiliateLinks.ts",
     "test": "jest --runInBand",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage"

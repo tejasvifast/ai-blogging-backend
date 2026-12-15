@@ -106,7 +106,7 @@ Copy `.env.example` and fill these in. Env is validated at startup (Zod) — the
 | `CRON_TIMEZONE` | — | timezone for admin cron jobs, default `Asia/Kolkata` |
 | `GA4_PROPERTY_ID`, `GA4_CREDENTIALS_BASE64` | — | Google Analytics stats in the admin panel (optional; base64 service-account JSON with Viewer access) |
 | `GSC_SITE_URL` | — | Search Console property (e.g. `sc-domain:example.com`): US/UK search queries for topic research, and automatic sitemap re-submission to Google on publish. Same service account as GA (must be a property owner) |
-| `AMAZON_TAG_US`, `AMAZON_TAG_UK`, `AMAZON_TAG_IN`, `FLIPKART_AFFILIATE_ID` | — | optional affiliate IDs added to product store links in AI articles |
+| `AMAZON_TAG_US`, `AMAZON_TAG_UK`, `AMAZON_TAG_IN`, `FLIPKART_AFFILIATE_ID` | — | affiliate IDs added to product store links in AI articles. With Amazon OneLink only `AMAZON_TAG_US` is needed (one amazon.com link; Amazon sends UK visitors to amazon.co.uk). After adding IDs, `npm run affiliate:retag -- --apply` tags links in older posts |
 | `INDEXNOW_KEY` | — | IndexNow key (instant Bing/Yandex indexing on publish); must match the frontend's. `npm run seo:notify-all` submits every page once |
 | `ALLOWED_ORIGINS` | — | extra CORS origins (comma-separated) |
 | `BCRYPT_ROUNDS` | — | default `12` |

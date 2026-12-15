@@ -33,6 +33,14 @@ export function detectMarket(...texts: Array<string | undefined>): Market {
   return texts.some((t) => t && INDIA_SIGNALS.test(t)) ? 'IN' : 'US_UK'
 }
 
+/** Store host → which affiliate ID it takes and the URL parameter name. */
+const STORE_TAGS: Array<{ host: RegExp; param: 'tag' | 'affid'; tag: (t: AffiliateTags) => string }> = [
+  { host: /^www\.amazon\.com$/, param: 'tag', tag: (t) => t.amazonUs },
+  { host: /^www\.amazon\.co\.uk$/, param: 'tag', tag: (t) => t.amazonUk },
+  { host: /^www\.amazon\.in$/, param: 'tag', tag: (t) => t.amazonIn },
+  { host: /^www\.flipkart\.com$/, param: 'affid', tag: (t) => t.flipkart },
+]
+
 function storeLinks(name: string, market: Market, tags: AffiliateTags): string {
   const q = encodeURIComponent(name)
   const amazon = (host: string, tag: string) =>
@@ -43,7 +51,33 @@ function storeLinks(name: string, market: Market, tags: AffiliateTags): string {
     }`
     return `[Amazon.in](${amazon('amazon.in', tags.amazonIn)}) · [Flipkart](${flipkart})`
   }
+  // US tag only = Amazon OneLink: one amazon.com link, and Amazon sends UK (and
+  // other) visitors to their local store, crediting the linked local account.
+  if (tags.amazonUs && !tags.amazonUk) {
+    return `[Check price on Amazon](${amazon('amazon.com', tags.amazonUs)})`
+  }
   return `[Amazon US](${amazon('amazon.com', tags.amazonUs)}) · [Amazon UK](${amazon('amazon.co.uk', tags.amazonUk)})`
+}
+
+const STORE_SEARCH_URL =
+  /https:\/\/www\.(?:amazon\.(?:com|co\.uk|in)\/s\?k=|flipkart\.com\/search\?q=)[^)\s]*/g
+
+/**
+ * Add affiliate IDs to store search links that don't have one yet (for posts
+ * written before the IDs were set), then add the disclosure if it's missing.
+ * Links that already carry an ID are left alone.
+ */
+export function retagMarkdown(markdown: string, tags: AffiliateTags = affiliateTagsFromEnv()): string {
+  const retagged = markdown.replace(STORE_SEARCH_URL, (url) => {
+    const u = new URL(url)
+    const store = STORE_TAGS.find((s) => s.host.test(u.hostname))
+    const tag = store?.tag(tags)
+    if (!store || !tag || u.searchParams.has(store.param)) return url
+    return `${url}&${store.param}=${encodeURIComponent(tag)}`
+  })
+  if (retagged === markdown || /\*Disclosure:/.test(retagged)) return retagged
+  const disclosure = affiliateDisclosure(retagged)
+  return disclosure ? `${retagged.trimEnd()}\n\n${disclosure}` : retagged
 }
 
 const BUY_TOKEN = /\[\[\s*buy\s*:\s*([^\]\n]{2,120}?)\s*\]\]/gi
