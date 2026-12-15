@@ -272,6 +272,17 @@ const spec = {
         },
       },
     },
+    '/posts/{slug}/view': {
+      post: {
+        tags: ['Posts'],
+        summary: 'Count a reader view (once per IP per post per 24h)',
+        parameters: [{ name: 'slug', in: 'path', required: true, schema: { type: 'string' } }],
+        responses: {
+          200: { description: 'OK', content: { 'application/json': { schema: { type: 'object', properties: { views: { type: 'integer' } } } } } },
+          404: { $ref: '#/components/responses/NotFound' },
+        },
+      },
+    },
     '/admin/posts': {
       post: {
         tags: ['Posts'],

@@ -15,6 +15,11 @@ export async function getBySlug(req: Request, res: Response): Promise<void> {
   sendSuccess(res, post)
 }
 
+export async function recordView(req: Request, res: Response): Promise<void> {
+  const result = await postsService.recordView(req.params.slug as string, req.ip ?? '')
+  sendSuccess(res, result)
+}
+
 // ── Admin ──────────────────────────────────────────────────────
 
 export async function listAdmin(req: Request, res: Response): Promise<void> {

@@ -29,6 +29,13 @@ publicPostRouter.get(
   asyncHandler(controller.getBySlug),
 )
 
+/** @route POST /posts/:slug/view — count a reader view (once per IP per 24h) */
+publicPostRouter.post(
+  '/:slug/view',
+  validate({ params: slugParamSchema }),
+  asyncHandler(controller.recordView),
+)
+
 // ── Admin router → mounted at /admin/posts ─────────────────────
 export const adminPostRouter = Router()
 

@@ -1,6 +1,8 @@
+import { createHash } from 'node:crypto'
 import { Prisma, PostStatus } from '@prisma/client'
 import { prisma } from '../../config/database'
 import { logger } from '../../config/logger'
+import { redis } from '../../config/redis'
 import { NotFoundError } from '../../utils/errors'
 import { toSlug, readingTimeMinutes, deriveExcerpt } from '../../utils/text'
 import { sanitizeHtml } from '../../utils/sanitize'
@@ -110,13 +112,40 @@ export async function getPublicBySlug(slug: string): Promise<PostWithRelations> 
     include: postInclude,
   })
   if (!post) throw new NotFoundError('Post not found')
-
-  // Fire-and-forget view increment — never block the response or fail the read.
-  prisma.post
-    .update({ where: { id: post.id }, data: { views: { increment: 1 } } })
-    .catch((e) => logger.warn('view increment failed', { postId: post.id, error: String(e) }))
-
+  // Views are counted by recordView (a browser ping), not here: this read is
+  // mostly the frontend's ISR fetch, which happens about once an hour.
   return post
+}
+
+const VIEW_DEDUPE_SECONDS = 24 * 60 * 60
+
+/**
+ * Count one reader view. The same IP counts once per post per 24h (hashed —
+ * raw IPs are never stored). If Redis is unavailable, count the view anyway.
+ */
+export async function recordView(slug: string, ip: string): Promise<{ views: number }> {
+  const post = await prisma.post.findFirst({
+    where: { slug, status: PostStatus.PUBLISHED, publishedAt: { lte: new Date() } },
+    select: { id: true, views: true },
+  })
+  if (!post) throw new NotFoundError('Post not found')
+
+  const ipHash = createHash('sha256').update(ip).digest('hex').slice(0, 32)
+  const isNew = await redis
+    .set(`view:${post.id}:${ipHash}`, '1', 'EX', VIEW_DEDUPE_SECONDS, 'NX')
+    .then((r) => r === 'OK')
+    .catch((e) => {
+      logger.warn('view dedupe failed', { postId: post.id, error: String(e) })
+      return true
+    })
+  if (!isNew) return { views: post.views }
+
+  const updated = await prisma.post.update({
+    where: { id: post.id },
+    data: { views: { increment: 1 } },
+    select: { views: true },
+  })
+  return { views: updated.views }
 }
 
 // ── Admin reads ────────────────────────────────────────────────
