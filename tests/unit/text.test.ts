@@ -33,4 +33,13 @@ describe('deriveExcerpt', () => {
   it('returns short text unchanged', () => {
     expect(deriveExcerpt('short', 100)).toBe('short')
   })
+
+  it('keeps link text but drops URLs (inline citations, images, bare links)', () => {
+    expect(
+      deriveExcerpt(
+        'Wasm runs at [near-native speed](https://developer.mozilla.org/x), per ![d](https://x.io/a.png) https://example.com docs ([MDN](https://mdn.dev)).',
+        200,
+      ),
+    ).toBe('Wasm runs at near-native speed, per docs MDN.')
+  })
 })

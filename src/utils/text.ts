@@ -19,7 +19,11 @@ export function readingTimeMinutes(content: string): number {
 export function deriveExcerpt(content: string, maxLen = 160): string {
   const plain = content
     .replace(/<[^>]+>/g, ' ') // strip HTML tags
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '') // images
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1') // links → their text (drop the URL)
+    .replace(/\(?\bhttps?:\/\/\S+\)?/g, '') // bare URLs
     .replace(/[#*_`>[\]()]/g, '') // strip common markdown
+    .replace(/\s+([.,;:!?])/g, '$1')
     .replace(/\s+/g, ' ')
     .trim()
   if (plain.length <= maxLen) return plain
