@@ -55,9 +55,14 @@ them); services hold logic + Prisma calls. Modules: `auth`, `posts`, `categories
 Every article (AI-generated, hand-written, or fixed by an assistant) must follow
 **`docs/content-rules.md`**: research first, never invent facts/sources/testing/experience, cite sources
 inline + a Sources section, length fits the topic, and pass the quality gate. The pipeline enforces this:
-`ai/research.ts` (web-search fact sheet) → writing only from the sheet → `ai/quality.ts` gate. Refusal text
-or invented experience fails the job; unverified/weak articles are saved as **DRAFT** (never auto-published)
-with an editorial report in `GenerationLog.metadata.editorial`.
+`ai/research.ts` (web-search fact sheet) → writing only from the sheet → `ai/quality.ts` gate.
+- **Job fails (retries):** refusal/meta text, invented first-person experience, placeholders, or an incomplete
+  article (planned section missing/empty, intro missing, output cut off mid-sentence).
+- **Saved as DRAFT, never auto-published:** research unavailable, <2 external sources, ANY paragraph with a
+  figure (%, $, ₹, £, "Nx faster") and no source link, links the research never found (possible fabricated
+  citations), or a weak editorial checklist. Dead links are unlinked by `verifyLinks` first.
+- Scheduled AI posts are re-checked by `publishScheduled.job.ts` before going live (fail → DRAFT).
+- The editorial report is in `GenerationLog.metadata.editorial`; `tests/unit/pipeline.test.ts` covers the decisions.
 
 ## Routing — IMPORTANT
 Routers mount at **ROOT, no `/api` prefix** (the frontend hardcodes this).
@@ -116,7 +121,9 @@ Article prompts (`modules/ai/prompts/`): a research fact sheet comes first; leng
 type chosen by research (news 2–3 H2s, explainer 3–5, tutorial/comparison 4–6; no padding), a 40–60
 word direct-answer intro, FAQs only when useful (0–3), inline source links and a `## Sources` list,
 and no invented first-hand claims or live-data sections.
-Readers are US/UK by default (US English, $/£, US/UK stores) unless the topic names another country.
+Readers are in India, the US and the UK (US English). Product guides put India first: Indian configs, approx. INR
+price and where sold (sourced), then US/UK prices; store links are Amazon.in · Flipkart · Amazon US by default
+(`IN_FIRST`), India-only for India topics, Amazon US/UK when the topic names those markets.
 Products are written as `[[buy:Name]]` and `ai/links.ts` turns them into Amazon/Flipkart search links
 (affiliate IDs via `AMAZON_TAG_*` / `FLIPKART_AFFILIATE_ID`; US tag alone = one OneLink amazon.com link;
 `npm run affiliate:retag` tags older posts); prices are "around $X" list prices (Amazon policy); other links are checked and
