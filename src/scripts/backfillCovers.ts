@@ -9,6 +9,7 @@ import { postPaths, triggerRevalidation } from '../modules/revalidation/revalida
  * as new AI posts). Only fills empty fields; never overwrites or deletes.
  * Dry run by default — `npm run covers:backfill -- --apply` to write.
  * `--query=<slug>:<search terms>` overrides the search for one post.
+ * `--replace=<slug>,<slug>` also gives these posts a new cover (e.g. duplicates).
  */
 async function main(): Promise<void> {
   const apply = process.argv.includes('--apply')
@@ -17,8 +18,11 @@ async function main(): Promise<void> {
       .filter((a) => a.startsWith('--query='))
       .map((a) => a.slice('--query='.length).split(/:(.*)/s).slice(0, 2) as [string, string]),
   )
+  const replace = (process.argv.find((a) => a.startsWith('--replace='))?.slice('--replace='.length) ?? '')
+    .split(',')
+    .filter(Boolean)
   const posts = await prisma.post.findMany({
-    where: { status: 'PUBLISHED', coverImage: null },
+    where: { status: 'PUBLISHED', OR: [{ coverImage: null }, { slug: { in: replace } }] },
     select: {
       id: true,
       slug: true,
@@ -31,7 +35,7 @@ async function main(): Promise<void> {
   const used = (
     await prisma.post.findMany({ where: { coverImage: { not: null } }, select: { coverImage: true } })
   ).map((p) => p.coverImage!)
-  logger.info(`${posts.length} published posts without a cover${apply ? '' : ' (dry run)'}`)
+  logger.info(`${posts.length} published posts to give a cover${apply ? '' : ' (dry run)'}`)
 
   for (const post of posts) {
     // Specific keywords first, then broader searches if Unsplash has nothing.
@@ -53,7 +57,7 @@ async function main(): Promise<void> {
     if (!apply) continue
     // Guard against a cover added meanwhile: only update if still empty.
     const { count } = await prisma.post.updateMany({
-      where: { id: post.id, coverImage: null },
+      where: replace.includes(post.slug) ? { id: post.id } : { id: post.id, coverImage: null },
       data: { coverImage: cover.url, coverImageAlt: cover.alt, coverImageCredit: cover.credit ?? null },
     })
     if (count) await triggerRevalidation(postPaths(post.slug, post.category.slug))
