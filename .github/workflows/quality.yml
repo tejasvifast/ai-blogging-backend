@@ -10,6 +10,13 @@ jobs:
   backend:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # The integration test boots the real app, whose rate limiter uses Redis.
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 3s --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -18,5 +25,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx prisma generate
-      # Tests mock the database and Redis (tests/setup.ts), so no services are needed.
+      # The database is mocked; Redis comes from the service above (tests/setup.ts).
       - run: npm run quality
