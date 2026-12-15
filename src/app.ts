@@ -21,6 +21,7 @@ import { adminSchedulerRouter } from './modules/scheduler/scheduler.routes'
 import { adminCampaignRouter } from './modules/campaigns/campaigns.routes'
 import { adminRevalidationRouter } from './modules/revalidation/revalidation.routes'
 import { newsletterRouter } from './modules/newsletter/newsletter.routes'
+import { contactRouter } from './modules/contact/contact.routes'
 import { sitemapRouter } from './modules/sitemap/sitemap.routes'
 import { adminAnalyticsRouter } from './modules/analytics/analytics.routes'
 
@@ -87,6 +88,7 @@ export function createApp(): Application {
   app.use('/categories', publicCategoryRouter)
   app.use('/tags', publicTagRouter)
   app.use('/newsletter', newsletterRouter)
+  app.use('/contact', contactRouter)
   app.use('/admin/posts', adminPostRouter)
   app.use('/admin/categories', adminCategoryRouter)
   app.use('/admin/tags', adminTagRouter)

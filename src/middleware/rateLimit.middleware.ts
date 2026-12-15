@@ -75,6 +75,20 @@ export const authLimiter = makeLimiter({
   prefix: 'auth',
 })
 
+/** POST /contact — 5 messages / hour per IP (spam guard). */
+export const contactLimiter = makeLimiter({
+  windowMs: 60 * 60 * 1000,
+  max: 5,
+  prefix: 'contact',
+})
+
+/** POST /newsletter/subscribe — 10 / 15 minutes per IP, separate from sign-in. */
+export const newsletterLimiter = makeLimiter({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  prefix: 'newsletter',
+})
+
 /** /admin/ai/generate — 10 requests / hour (AI spend guard), keyed per user. */
 export const aiGenerateLimiter = makeLimiter({
   windowMs: 60 * 60 * 1000,

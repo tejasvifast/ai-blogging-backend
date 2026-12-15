@@ -10,6 +10,7 @@ export interface EmailInput {
   subject: string
   html: string
   text?: string
+  replyTo?: string
 }
 
 /**
@@ -30,6 +31,7 @@ export async function sendEmail(input: EmailInput): Promise<boolean> {
       subject: input.subject,
       html: input.html,
       ...(input.text ? { text: input.text } : {}),
+      ...(input.replyTo ? { replyTo: input.replyTo } : {}),
     })
     if (error) {
       logger.error('email send failed', { to: input.to, error: error.message })

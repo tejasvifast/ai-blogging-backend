@@ -64,6 +64,8 @@ const envSchema = z
     // ── Email ──────────────────────────────────────────────
     RESEND_API_KEY: z.string().optional().default(''),
     FROM_EMAIL: z.string().email().default('noreply@example.com'),
+    // Where contact-form messages go (defaults to FROM_EMAIL).
+    CONTACT_EMAIL: z.string().email().optional().or(z.literal('')).default(''),
 
     // ── Scheduler ──────────────────────────────────────────
     // Timezone for admin cron-job schedules ("0 9 * * *" = 09:00 here).

@@ -272,6 +272,31 @@ const spec = {
         },
       },
     },
+    '/contact': {
+      post: {
+        tags: ['Contact'],
+        summary: 'Send a contact-form message to the site inbox (rate-limited; honeypot field "website" must be empty)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['name', 'email', 'message'],
+                properties: {
+                  name: { type: 'string', maxLength: 100 },
+                  email: { type: 'string', format: 'email' },
+                  subject: { type: 'string', maxLength: 150 },
+                  message: { type: 'string', minLength: 10, maxLength: 5000 },
+                  website: { type: 'string', description: 'Honeypot — leave empty' },
+                },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Sent' }, 422: { $ref: '#/components/responses/ValidationError' }, 429: { description: 'Too many messages' }, 503: { description: 'Email unavailable' } },
+      },
+    },
     '/posts/{slug}/view': {
       post: {
         tags: ['Posts'],
