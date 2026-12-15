@@ -1,5 +1,6 @@
 import { prisma } from '../config/database'
 import { logger } from '../config/logger'
+import { disconnectRedis } from '../config/redis'
 import { findCoverImage } from '../modules/ai/image.service'
 import { postPaths, triggerRevalidation } from '../modules/revalidation/revalidation.service'
 
@@ -61,4 +62,5 @@ async function main(): Promise<void> {
 
 main()
   .catch((err) => logger.error('covers:backfill failed', { error: String(err) }))
-  .finally(() => prisma.$disconnect())
+  // Close both connections so the process exits (an open Redis socket keeps it alive).
+  .finally(() => Promise.all([prisma.$disconnect(), disconnectRedis()]))
