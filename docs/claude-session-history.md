@@ -139,3 +139,69 @@ and left open. It is the same file in both repos.
 - **Search-engine notifications:** every publish pings IndexNow and re-submits the sitemap to Google
   (throttled 30 min). Google's Indexing API is deliberately not used (job/livestream pages only).
 - **Cron jobs:** topics rotate per run; schedules run in `CRON_TIMEZONE` (Asia/Kolkata).
+
+## 10. Affiliate links — PAUSED (Dec 15)
+The owner paused this before signing up anywhere. **No affiliate account exists yet**, so store links
+earn nothing today.
+
+**Already built (backend):**
+- AI articles turn `[[buy:Name]]` into Amazon (or Amazon.in/Flipkart) **search** links, and append
+  `tag=` / `affid=` from `AMAZON_TAG_US`, `AMAZON_TAG_UK`, `AMAZON_TAG_IN` and `FLIPKART_AFFILIATE_ID`
+  (all empty now). A disclosure line is added automatically when links carry an ID.
+- **OneLink mode:** with only `AMAZON_TAG_US` set, each product gets one "Check price on Amazon" link to
+  amazon.com, and Amazon's OneLink sends UK (and other) visitors to their local store.
+- `npm run affiliate:retag` (dry run) / `-- --apply` adds the IDs to store links in older posts.
+  On Dec 15 one published post had untagged Amazon links (`best-laptops-2026-top-5-picks-and-buying-guide`).
+- Prompt rule: prices only as approximate list prices ("around $799"). Amazon doesn't allow quoting its
+  live prices without its API.
+
+**Chosen approach (best margin):**
+1. **Amazon Associates directly.** US first, then UK, joined with OneLink (US Associates Central → Tools →
+   OneLink). Direct keeps 100% of Amazon's commission; Skimlinks/Sovrn take a cut and can't monetize Amazon.
+   New accounts need **3 qualifying sales within 180 days** or Amazon closes them.
+2. **Skimlinks as the catch-all** for other stores (Walmart, Best Buy, Currys, Argos…; it keeps ~25%).
+   Stores that start selling can later be joined directly through Impact (Walmart, Best Buy, Target) or
+   Awin (Currys, Argos, Etsy) for the full rate.
+3. India later: Amazon.in Associates and Cuelinks (Flipkart, Myntra, Nykaa).
+- Amazon's product API is now the **Creators API** (PA-API 5 was retired in 2026). It needs ~10 sales in 30
+  days, so tagged search links are the right approach until then.
+
+**To resume:**
+1. The owner signs up at affiliate-program.amazon.com with **their personal Amazon account**. On Dec 15
+   Amazon's sign-in page had the owner's *work* email pre-filled; never use that for the blog. Claude fills
+   profile fields only. The owner does the password, phone PIN, Operating Agreement, payment and tax.
+   Store ID idea: `techsahi` (→ `techsahi-20`).
+2. Set `AMAZON_TAG_US` (+ `AMAZON_TAG_UK` if not relying on OneLink) in the backend `.env`, deploy the
+   backend, then run `npm run affiliate:retag -- --apply` on the server.
+3. After Skimlinks approves the site, add its snippet as a `<Script>` on public pages only (not `/admin`),
+   behind an env var such as `NEXT_PUBLIC_SKIMLINKS_ID`.
+
+## 11. AdSense readiness pass (Dec 15)
+- **Audit:**
+  - One live post was the AI's refusal text (Nano Banana).
+  - One described likely invented events (December cyberattacks).
+  - Phone and laptop guides had invented first-person testing.
+  - 27/29 posts had no sources.
+  - 6 duplicate clusters.
+  - Empty "Advertisement" boxes; a Privacy Policy claiming AdSense and a consent banner that didn't exist; a generic About page; a mailto-only contact form.
+- **Content:**
+  - 8 posts **archived** (not deleted), each 308-redirected to the post that now covers the topic (`next.config.ts`).
+  - The 21 kept posts were fact-checked with web research: errors fixed, invented passages removed, unsourced stats sourced or cut, real sources inline plus a Sources list.
+  - Tags cleaned (template leftovers removed); phone and laptop guides moved to Gadgets; category descriptions added.
+  - Backup of all posts taken first (in the session scratchpad).
+- **Permanent content rules:** `ai-blogging-backend/docs/content-rules.md`.
+  - The generator now researches first (`ai/research.ts`, web-search fact sheet) and writes only from that.
+  - Every article passes `ai/quality.ts`: refusal text or invented experience fails the job; unverified or weak posts are saved as DRAFT, never published.
+- **Site:**
+  - Accurate legal pages; About explains the editorial process and AI use; ad slots render nothing without AdSense.
+  - Organization/WebSite/Person JSON-LD; homepage h1 and metadata.
+  - Thin tags (<3 posts) and empty categories are noindex.
+  - Pagination has self-canonical links; post pages are ISR-cached.
+  - `POST /contact` with honeypot and rate limit.
+  - Accessible mobile menu; no public Sign in.
+  - HSTS (nginx) and Permissions-Policy.
+- **Open:**
+  - A missing `/blog/<slug>` returns 200 with noindex (cause not found).
+  - The editor bio needs real details from the owner.
+  - Set up a consent message (AdSense Privacy & messaging) when applying.
+  - Publish 5–10 more researched posts before applying.

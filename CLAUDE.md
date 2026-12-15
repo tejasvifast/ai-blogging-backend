@@ -51,9 +51,17 @@ Each module = `*.routes.ts` → `*.controller.ts` → `*.service.ts` + `*.valida
 them); services hold logic + Prisma calls. Modules: `auth`, `posts`, `categories`,
 `tags`, `ai`, `scheduler`, `campaigns`, `newsletter`, `revalidation`, `sitemap`, `health`.
 
+## Content rules — READ FIRST for any article work
+Every article (AI-generated, hand-written, or fixed by an assistant) must follow
+**`docs/content-rules.md`**: research first, never invent facts/sources/testing/experience, cite sources
+inline + a Sources section, length fits the topic, and pass the quality gate. The pipeline enforces this:
+`ai/research.ts` (web-search fact sheet) → writing only from the sheet → `ai/quality.ts` gate. Refusal text
+or invented experience fails the job; unverified/weak articles are saved as **DRAFT** (never auto-published)
+with an editorial report in `GenerationLog.metadata.editorial`.
+
 ## Routing — IMPORTANT
 Routers mount at **ROOT, no `/api` prefix** (the frontend hardcodes this).
-- Public: `GET /posts`, `/posts/:slug`, `POST /posts/:slug/view` (reader view count), `/categories`, `/tags`, `/health`, `/sitemap.xml`, `/rss.xml`, `/robots.txt`
+- Public: `GET /posts`, `/posts/:slug`, `POST /posts/:slug/view` (reader view count), `POST /contact` (contact form), `/categories`, `/tags`, `/health`, `/sitemap.xml`, `/rss.xml`, `/robots.txt`
 - Auth: `POST /auth/{register,login,google,refresh,logout,logout-all}`, `GET /auth/me`
 - Admin posts: `GET/POST /admin/posts`, `GET/PATCH/DELETE /admin/posts/:id`, `POST /admin/posts/:id/publish`
 - Admin taxonomy: `POST/PATCH/DELETE /admin/categories/:id?`, same for `/admin/tags`
@@ -104,11 +112,14 @@ Cancel removes delayed jobs and pulls not-yet-live posts back to DRAFT.
 `researchMode: MANUAL` + `topics[]` skips research: items are created directly and the
 campaign starts READY (slots default to 09:00, 11:00, … one per topic, max 8/day).
 
-Article prompts (`modules/ai/prompts/`) target ~800–1,000 words: 3–4 H2s of 150–200 words,
-a 40–60 word direct-answer intro, 2–3 FAQs, and no invented first-hand claims or live-data sections.
+Article prompts (`modules/ai/prompts/`): a research fact sheet comes first; length follows the article
+type chosen by research (news 2–3 H2s, explainer 3–5, tutorial/comparison 4–6; no padding), a 40–60
+word direct-answer intro, FAQs only when useful (0–3), inline source links and a `## Sources` list,
+and no invented first-hand claims or live-data sections.
 Readers are US/UK by default (US English, $/£, US/UK stores) unless the topic names another country.
 Products are written as `[[buy:Name]]` and `ai/links.ts` turns them into Amazon/Flipkart search links
-(optional affiliate IDs via `AMAZON_TAG_*` / `FLIPKART_AFFILIATE_ID`); other links are checked and
+(affiliate IDs via `AMAZON_TAG_*` / `FLIPKART_AFFILIATE_ID`; US tag alone = one OneLink amazon.com link;
+`npm run affiliate:retag` tags older posts); prices are "around $X" list prices (Amazon policy); other links are checked and
 dead ones unlinked before saving. Campaign research leans 70%+ towards US/UK and gets
 `getAudienceInsights()` (GA + Search Console: which posts/searches bring US/UK readers).
 
