@@ -15,7 +15,10 @@ describe('detectMarket', () => {
   it('picks India only when the topic says so', () => {
     expect(detectMarket('Best laptops under ₹40,000')).toBe('IN')
     expect(detectMarket('Best phones', 'Top picks in India this year')).toBe('IN')
-    expect(detectMarket('Best budget phones in 2026', undefined)).toBe('US_UK')
+    expect(detectMarket('Best budget phones in 2026', undefined)).toBe('IN_FIRST')
+    expect(detectMarket('Best laptops in the UK', undefined)).toBe('US_UK')
+    expect(detectMarket('Best phones under $500')).toBe('US_UK')
+    expect(detectMarket('What AI gadgets can do for us')).toBe('IN_FIRST')
   })
 })
 
@@ -129,5 +132,13 @@ describe('retagMarkdown', () => {
     )
     expect(out).toContain('https://www.amazon.in/s?k=Redmi&tag=in-21')
     expect(out).toContain('https://www.flipkart.com/search?q=Redmi&affid=fk1')
+  })
+})
+
+describe('India-first product links', () => {
+  it('links Amazon.in and Flipkart first, then Amazon US', () => {
+    expect(expandBuyLinks('Try [[buy:Galaxy S26]].', 'IN_FIRST', noTags)).toBe(
+      'Try Galaxy S26 ([Amazon.in](https://www.amazon.in/s?k=Galaxy%20S26) · [Flipkart](https://www.flipkart.com/search?q=Galaxy%20S26) · [Amazon US](https://www.amazon.com/s?k=Galaxy%20S26)).',
+    )
   })
 })

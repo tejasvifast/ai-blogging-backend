@@ -129,6 +129,7 @@ You are researching an article for a technology publication before anyone writes
 Topic: "${args.topic}"${args.angle ? `\nAngle: ${args.angle}` : ''}
 
 Use web search to find current, authoritative information. Prefer, in order: official documentation and announcements, government/regulatory and standards bodies, academic research, original technical research, then reputable technology publications. Check publication dates and prefer the newest information. For products, use manufacturer pages for specifications.
+For product or buying-guide topics, also research India: whether each product is officially sold in India, its Indian configuration and approximate INR price from the manufacturer's India site or an Indian retailer listing (Amazon.in, Flipkart, Croma, Reliance Digital, Vijay Sales), and the US price for comparison. Record each price as a fact with its source URL and date; if Indian availability can't be confirmed, add that to "uncertainties".
 
 Then reply with ONLY this JSON:
 {

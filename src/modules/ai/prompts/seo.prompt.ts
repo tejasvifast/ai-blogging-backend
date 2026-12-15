@@ -25,10 +25,10 @@ ${context}
 
 Produce SEO metadata. Return ONLY this JSON:
 {
-  "metaTitle": "50-60 chars, compelling, includes the primary keyword",
-  "metaDescription": "150-160 chars, active voice, includes a benefit and a soft CTA",
+  "metaTitle": "50-60 chars, accurate, includes the primary keyword, no clickbait",
+  "metaDescription": "140-160 chars, active voice, says exactly what the article delivers; no claims the article doesn't support",
   "keywords": ["5 to 8 relevant search keywords"],
-  "excerpt": "a 1-2 sentence plain-text summary, under 200 chars"
+  "excerpt": "a 1-2 sentence plain-text summary under 200 chars — no URLs, no Markdown, no figures the article doesn't source"
 }`,
     },
   ]

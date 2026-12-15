@@ -8,7 +8,8 @@ import { logger } from '../../config/logger'
  * the model writes is checked, and dead ones are unlinked before saving.
  */
 
-export type Market = 'US_UK' | 'IN'
+/** IN_FIRST: India stores first, plus Amazon US (default for product mentions). */
+export type Market = 'US_UK' | 'IN' | 'IN_FIRST'
 
 export interface AffiliateTags {
   amazonUs: string
@@ -28,9 +29,18 @@ export function affiliateTagsFromEnv(): AffiliateTags {
 
 const INDIA_SIGNALS = /\bindia\b|\bindian\b|₹|\brs\.?\s?\d|\blakh\b|\bcrore\b|flipkart/i
 
-/** Which stores to link: India when the topic says so, otherwise US/UK. */
+// Not the bare word "us" — it's also the pronoun ("what AI can do for us").
+const US_UK_SIGNALS = /\b(usa|u\.s\.|united states|america|uk|u\.k\.|united kingdom|britain)\b|[$£]/i
+
+/**
+ * Which stores to link: India-only when the topic is about India, US/UK when
+ * it names those markets, otherwise India first plus Amazon US (product
+ * guides prioritise Indian readers).
+ */
 export function detectMarket(...texts: Array<string | undefined>): Market {
-  return texts.some((t) => t && INDIA_SIGNALS.test(t)) ? 'IN' : 'US_UK'
+  if (texts.some((t) => t && INDIA_SIGNALS.test(t))) return 'IN'
+  if (texts.some((t) => t && US_UK_SIGNALS.test(t))) return 'US_UK'
+  return 'IN_FIRST'
 }
 
 /** Store host → which affiliate ID it takes and the URL parameter name. */
@@ -45,11 +55,14 @@ function storeLinks(name: string, market: Market, tags: AffiliateTags): string {
   const q = encodeURIComponent(name)
   const amazon = (host: string, tag: string) =>
     `https://www.${host}/s?k=${q}${tag ? `&tag=${encodeURIComponent(tag)}` : ''}`
+  const flipkart = `https://www.flipkart.com/search?q=${q}${
+    tags.flipkart ? `&affid=${encodeURIComponent(tags.flipkart)}` : ''
+  }`
   if (market === 'IN') {
-    const flipkart = `https://www.flipkart.com/search?q=${q}${
-      tags.flipkart ? `&affid=${encodeURIComponent(tags.flipkart)}` : ''
-    }`
     return `[Amazon.in](${amazon('amazon.in', tags.amazonIn)}) · [Flipkart](${flipkart})`
+  }
+  if (market === 'IN_FIRST') {
+    return `[Amazon.in](${amazon('amazon.in', tags.amazonIn)}) · [Flipkart](${flipkart}) · [Amazon US](${amazon('amazon.com', tags.amazonUs)})`
   }
   // US tag only = Amazon OneLink: one amazon.com link, and Amazon sends UK (and
   // other) visitors to their local store, crediting the linked local account.
