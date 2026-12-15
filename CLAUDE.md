@@ -53,7 +53,7 @@ them); services hold logic + Prisma calls. Modules: `auth`, `posts`, `categories
 
 ## Routing — IMPORTANT
 Routers mount at **ROOT, no `/api` prefix** (the frontend hardcodes this).
-- Public: `GET /posts`, `/posts/:slug`, `/categories`, `/tags`, `/health`, `/sitemap.xml`, `/rss.xml`, `/robots.txt`
+- Public: `GET /posts`, `/posts/:slug`, `POST /posts/:slug/view` (reader view count), `/categories`, `/tags`, `/health`, `/sitemap.xml`, `/rss.xml`, `/robots.txt`
 - Auth: `POST /auth/{register,login,google,refresh,logout,logout-all}`, `GET /auth/me`
 - Admin posts: `GET/POST /admin/posts`, `GET/PATCH/DELETE /admin/posts/:id`, `POST /admin/posts/:id/publish`
 - Admin taxonomy: `POST/PATCH/DELETE /admin/categories/:id?`, same for `/admin/tags`
@@ -104,8 +104,13 @@ Cancel removes delayed jobs and pulls not-yet-live posts back to DRAFT.
 `researchMode: MANUAL` + `topics[]` skips research: items are created directly and the
 campaign starts READY (slots default to 09:00, 11:00, … one per topic, max 8/day).
 
-Article prompts (`modules/ai/prompts/`) target ~1,000–1,300 words: 4–5 H2s of 150–250 words,
-a 50–80 word direct-answer intro, 3 FAQs, and no invented first-hand claims or live-data sections.
+Article prompts (`modules/ai/prompts/`) target ~800–1,000 words: 3–4 H2s of 150–200 words,
+a 40–60 word direct-answer intro, 2–3 FAQs, and no invented first-hand claims or live-data sections.
+Readers are US/UK by default (US English, $/£, US/UK stores) unless the topic names another country.
+Products are written as `[[buy:Name]]` and `ai/links.ts` turns them into Amazon/Flipkart search links
+(optional affiliate IDs via `AMAZON_TAG_*` / `FLIPKART_AFFILIATE_ID`); other links are checked and
+dead ones unlinked before saving. Campaign research leans 70%+ towards US/UK and gets
+`getAudienceInsights()` (GA + Search Console: which posts/searches bring US/UK readers).
 
 ## Gotchas
 - No `/api` prefix — don't add one.
@@ -115,6 +120,10 @@ a 50–80 word direct-answer intro, 3 FAQs, and no invented first-hand claims or
 - Every generation/research prompt includes `dateContext()` (`prompts/system.ts`) — otherwise models write from their training cutoff ("Best phones 2024"). Add it to any new prompt.
 - `@anthropic-ai/sdk` ≥1.x sends API version 2026-10-21, which rejects `temperature` — the Anthropic provider doesn't forward it.
 - `REVALIDATE_SECRET` must match the frontend's for ISR webhooks to authenticate.
+- `triggerRevalidation` also notifies search engines: IndexNow (Bing, DuckDuckGo, Yandex…; key served by
+  the frontend at `/indexnow-key.txt`) and a sitemap re-submit to Google via the Search Console API
+  (throttled to once per 30 min, `modules/seo/`). Google's Indexing API is NOT used — Google only allows
+  it for job-posting/livestream pages. `npm run seo:notify-all` submits everything once (e.g. after deploy).
 
 ## Project status & history
 Full session log (what was built, decided and left open): `docs/claude-session-history.md`.

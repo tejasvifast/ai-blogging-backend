@@ -1,4 +1,4 @@
-# Claude Code session history — AI blog / TechSahi (Dec 7–13, 2026)
+# Claude Code session history — AI blog / TechSahi (Dec 7–15, 2026)
 
 Summary of the long Claude Code sessions across `ai-blogging-backend`, `ai-blogging-frontend` and the
 local `oracle-deploy/` folder. It exists so that context survives if local Claude history is lost.
@@ -24,7 +24,9 @@ and left open. It is the same file in both repos.
 | Google account | **Everything uses the owner's personal Gmail.** Never use the work email for this project |
 | Google Cloud | Personal project "Youtube" (`active-dahlia-374707`): OAuth client "aiBlog" (Testing mode, test user = owner's Gmail), GA Data API enabled, service account `techsahi-ga-reader` (no roles) |
 | Google Analytics | Account "TechSahi" (420135755), property techsahi.com (`569438452`), stream `G-JNTS778KCD`. Optional data sharing is off |
-| Search Console | Domain property `techsahi.com` verified by DNS TXT; `https://techsahi.com/sitemap.xml` submitted. Manual actions: none (the domain had a previous owner around 2018) |
+| Search Console | Domain property `techsahi.com` verified by DNS TXT; `https://techsahi.com/sitemap.xml` submitted. Manual actions: none (the domain had a previous owner around 2018). Service account `techsahi-ga-reader` is a delegated **owner** (added via the Site Verification API — the UI rejects service accounts); the backend reads US/UK queries and re-submits the sitemap on publish |
+| Bing | Bing Webmaster Tools, imported from Search Console (owner's Gmail). Sitemap submitted; IndexNow key served at `/indexnow-key.txt` |
+| Redis | Local `redis-server` on the VM (localhost only, noeviction, AOF). Upstash's free 500k requests/month ran out on Dec 14 and broke sign-in/API |
 | Raw transcript backup | `~/Desktop/Blog/claude-history/` on the owner's Mac: secret-redacted copies, outside every git repo |
 
 ---
@@ -112,3 +114,28 @@ and left open. It is the same file in both repos.
   - `6dc0c62` DEPLOYMENT.md
   - `f8e4a35` HOST binding
   - earlier: topic campaigns, prompts, fixes (merged via PR #2)
+
+## 9. Dec 14–15
+- **Outage fix:** Upstash Redis hit its monthly request limit (BullMQ polling), so every API call and
+  Google sign-in failed. Moved to Redis on the VM (`deploy.sh` overrides `REDIS_URL`; `remote-setup.sh`
+  installs it). Local dev uses Homebrew Redis.
+- **View counts:** `POST /posts/:slug/view` counts each IP once per post per 24h. Cards, the featured
+  post and the article page show the count.
+- **US/UK targeting:**
+  - `/admin/analytics` shows which posts, categories and Search Console queries bring US/UK readers
+    (weighted 3×).
+  - Campaign research leans 70%+ US/UK and uses those insights; `geo` defaults to US.
+  - Articles: 800–1,000 words, US/UK voice unless the topic names another country.
+- **Links in AI articles:** `[[buy:Name]]` → Amazon US/UK (or Amazon.in/Flipkart) search links with
+  optional affiliate IDs; model-written links are checked and dead ones unlinked; sections may link
+  one related post.
+- **SEO:**
+  - Added `/api/og` share images (the route was missing, so share images 404'd), icons and manifest,
+    `/rss.xml` on the main domain, `max-image-preview:large`, Article JSON-LD image and logo, and
+    ~7 internal links per post.
+  - Covers backfilled for 6 posts.
+  - Google: indexing requested for 9 URLs; the previous owner's 2018 www sitemap removed.
+  - Bing: site imported and all 31 URLs submitted.
+- **Search-engine notifications:** every publish pings IndexNow and re-submits the sitemap to Google
+  (throttled 30 min). Google's Indexing API is deliberately not used (job/livestream pages only).
+- **Cron jobs:** topics rotate per run; schedules run in `CRON_TIMEZONE` (Asia/Kolkata).
