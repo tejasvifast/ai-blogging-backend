@@ -1,0 +1,22 @@
+# TECHSAHI_QUALITY_STANDARDS.md §5: typecheck, lint and tests on every push and PR.
+name: quality
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx prisma generate
+      # Tests mock the database and Redis (tests/setup.ts), so no services are needed.
+      - run: npm run quality
