@@ -30,7 +30,7 @@
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "quality:content": "tsx src/scripts/contentAudit.ts",
-    "quality": "npm run typecheck && npm run lint && npm test"
+    "quality": "npm run typecheck && npm run lint && jest --runInBand --forceExit"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

@@ -26,4 +26,7 @@ jobs:
       - run: npm ci
       - run: npx prisma generate
       # The database is mocked; Redis comes from the service above (tests/setup.ts).
+      # `quality` runs jest with --forceExit: several modules open Redis/BullMQ
+      # connections at import time that tests never close, so Jest would wait forever
+      # after the last test passes.
       - run: npm run quality
