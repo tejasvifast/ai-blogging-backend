@@ -1,5 +1,5 @@
 jest.mock('../../src/config/database', () => ({
-  prisma: { post: { findFirst: jest.fn(), update: jest.fn() } },
+  prisma: { post: { findFirst: jest.fn() }, $queryRaw: jest.fn() },
 }))
 jest.mock('../../src/config/redis', () => ({ redis: { set: jest.fn() } }))
 
@@ -8,13 +8,14 @@ import { redis } from '../../src/config/redis'
 import { recordView } from '../../src/modules/posts/posts.service'
 
 const findFirst = prisma.post.findFirst as jest.Mock
-const update = prisma.post.update as jest.Mock
+// The increment is raw SQL so it doesn't bump updatedAt (sitemap lastmod).
+const update = prisma.$queryRaw as unknown as jest.Mock
 const set = redis.set as jest.Mock
 
 describe('recordView', () => {
   beforeEach(() => {
     findFirst.mockResolvedValue({ id: 'p1', views: 10 })
-    update.mockResolvedValue({ views: 11 })
+    update.mockResolvedValue([{ views: 11 }])
   })
 
   it('counts the first view from an IP', async () => {

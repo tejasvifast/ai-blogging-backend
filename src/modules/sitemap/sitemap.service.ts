@@ -22,7 +22,11 @@ export async function buildSitemap(): Promise<string> {
       select: { slug: true, updatedAt: true },
       orderBy: { publishedAt: 'desc' },
     }),
-    prisma.category.findMany({ select: { slug: true } }),
+    // Empty categories are thin pages (noindex on the site), so leave them out.
+    prisma.category.findMany({
+      where: { posts: { some: { status: PostStatus.PUBLISHED } } },
+      select: { slug: true },
+    }),
   ])
 
   const urls: string[] = [

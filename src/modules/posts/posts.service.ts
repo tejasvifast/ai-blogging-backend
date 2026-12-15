@@ -140,12 +140,12 @@ export async function recordView(slug: string, ip: string): Promise<{ views: num
     })
   if (!isNew) return { views: post.views }
 
-  const updated = await prisma.post.update({
-    where: { id: post.id },
-    data: { views: { increment: 1 } },
-    select: { views: true },
-  })
-  return { views: updated.views }
+  // Raw SQL on purpose: a Prisma update would also bump @updatedAt, and
+  // updatedAt is the sitemap's lastmod and the page's "Updated" date — it must
+  // change only when the content does.
+  const rows = await prisma.$queryRaw<Array<{ views: number }>>`
+    UPDATE "Post" SET "views" = "views" + 1 WHERE "id" = ${post.id} RETURNING "views"`
+  return { views: rows[0]?.views ?? post.views + 1 }
 }
 
 // ── Admin reads ────────────────────────────────────────────────
