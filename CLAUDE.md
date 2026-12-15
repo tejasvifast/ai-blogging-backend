@@ -2,6 +2,37 @@
 
 Guide for working in this repo. Keep it current when architecture changes.
 
+## MANDATORY TECHSAHI QUALITY RULES (read before any change)
+
+1. Read `TECHSAHI_QUALITY_STANDARDS.md`. It is the same file in both repos; edit both copies together.
+2. Follow all established editorial, SEO, design, performance and accessibility standards.
+3. Never lower existing website quality for convenience or development speed.
+4. Never publish low-quality, repetitive, generic or factually unverified articles.
+5. Never fabricate sources, statistics, product testing or personal experiences.
+6. Preserve existing SEO, responsive design and functionality.
+7. Run the relevant checks after implementation:
+   - `npm run quality` in each repo;
+   - frontend `npm run quality:check` against a local `next start` or production;
+   - backend `npm run quality:content` after content changes.
+8. Check for regressions against `quality/score-history.md` (frontend repo) before calling a task done.
+
+**New blog posts:**
+- Follow the mandatory checklist (standards §2).
+- Research reliable sources and verify every technical claim.
+- Add original insight and practical value, in natural, readable language.
+- Satisfy the search intent fully.
+- Review the final article before publishing. The pipeline's gate never auto-publishes a failing draft.
+
+**Website changes:**
+- Evaluate the impact on the quality baseline.
+- Keep branding and UX consistent and avoid unnecessary dependencies.
+- Verify mobile (390px), tablet (768px) and desktop.
+
+**Quality gate:**
+- A task is not complete if it introduces an unresolved quality regression.
+- If a request conflicts with the standards, explain the conflict and propose a solution that keeps quality.
+- Never manipulate quality scores. Report real improvements and regressions honestly.
+
 ## What this is
 REST API for an AI-assisted blogging platform. Serves the public blog reads,
 admin CRUD, auth, and an async AI article-generation pipeline. Paired with the

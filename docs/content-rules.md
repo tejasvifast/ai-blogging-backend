@@ -1,5 +1,8 @@
 # TechSahi — Permanent Blog Post Creation Rules
 
+> Site-wide quality bar, the pre-publication checklist and the quality score live in
+> `TECHSAHI_QUALITY_STANDARDS.md` (repo root). This file is the detailed editorial rulebook behind it.
+
 > **TECHSAHI CONTENT QUALITY RULE:**
 > Never create or publish a generic, unverified, repetitive, or low-value blog post.
 > Research first, verify facts, add original editorial value, cite authentic sources, and pass the

@@ -218,3 +218,43 @@ earn nothing today.
 - **Prompts:** product guides are India-first (Indian config, approx. INR price, where sold, sourced) and then US/UK. Every figure is linked in its paragraph; at least one practical element per article. Store links are Amazon.in · Flipkart · Amazon US by default.
 - **Content:** all 23 published posts got a second research pass (India pricing for product guides; the 2 unchecked posts fully fact-checked). 5 duplicate/missing covers replaced. The camera-phones guide was retitled because no pick is under ₹30k after 2026 price rises.
 - **Frontend:** the mobile featured card no longer clips its title.
+
+## 13. Permanent quality system (Dec 16)
+- **`TECHSAHI_QUALITY_STANDARDS.md`** (identical in both repos):
+  - 16 permanent rules and the pre-publication checklist, each item mapped to what enforces it;
+  - the change process;
+  - a 100-point scoring rubric with measurable criteria; unverified criteria score 0;
+  - the design baseline.
+  - Both CLAUDE.md files start with the mandatory rules block.
+- **Automated checks:**
+  - frontend:
+    - `quality:check` (crawl: links, metadata, canonicals, JSON-LD, alt text, h1, sitemap, robots, score signals);
+    - `quality:responsive` (Chrome DevTools emulation at 390/768px, no dependencies);
+    - `quality:lighthouse` (best of 2, compared with the baseline);
+    - `quality:score`;
+  - backend: `quality:content` (the gate over all live posts, plus sources, internal links, product guides, placeholder authors and duplicate titles);
+  - `npm run quality` in both repos, and GitHub Actions CI;
+  - `deploy.sh` runs the crawl after each frontend deploy.
+- **Gate:** the editorial checklist also scores `practicalValue`. The system prompt has a QUALITY BAR block.
+- **Frontend fixes:**
+  - **Performance:** public pages no longer load the session or React Query code.
+  - **Search:** server-rendered, so it works without JavaScript.
+  - **Homepage:** articles no longer repeat across sections.
+  - **Listings:** empty categories are hidden from the /blog filters; listing card titles are h2 (heading order); paginated pages get unique descriptions.
+  - **Article pages:**
+    - wide tables scroll inside their own box (the laptops guide was scrolling sideways on phones);
+    - the article column is capped at 720px on tablets;
+    - the duplicate TOC label is gone;
+    - the copy button is visible on touch devices;
+    - WhatsApp share added;
+    - Unsplash credit is linked.
+  - **Metadata:** rendered in `<head>` for every client (`htmlLimitedBots`).
+  - **Branding and accessibility:** Popular-list contrast fixed; footer labels changed; "YourBlog" fallback replaced.
+- **Backend:** the sitemap lists indexable tags (3 or more posts) and author pages; the RSS feed is titled TechSahi.
+- **Content:**
+  - the camera-phones guide was rebuilt with real under-₹30k picks;
+  - the Bun vs Node.js draft was fully sourced and published;
+  - the laptop guides' last two unsourced sentences were fixed;
+  - 3 spot-checked posts were improved (AI in mobile rewritten);
+  - author renamed "Tejasvi Kumar" (founder and editor), and the "Site Admin" placeholder's live post was moved to him.
+- **Scores:** see `ai-blogging-frontend/quality/score-history.md`.
