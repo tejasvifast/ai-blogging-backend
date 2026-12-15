@@ -72,6 +72,17 @@ const envSchema = z
     // ── Google Analytics (GA4 Data API, read-only) ──────────
     GA4_PROPERTY_ID: z.string().optional().default(''),
     GA4_CREDENTIALS_BASE64: z.string().optional().default(''), // base64 service-account JSON
+    // Search Console property (e.g. sc-domain:example.com), read with the same service account.
+    GSC_SITE_URL: z.string().optional().default(''),
+
+    // ── Store links in AI articles (optional affiliate IDs) ──
+    AMAZON_TAG_US: z.string().optional().default(''),
+    AMAZON_TAG_UK: z.string().optional().default(''),
+    AMAZON_TAG_IN: z.string().optional().default(''),
+    FLIPKART_AFFILIATE_ID: z.string().optional().default(''),
+
+    // ── IndexNow (instant Bing/Yandex indexing; key is public by design) ──
+    INDEXNOW_KEY: z.string().regex(/^[A-Za-z0-9-]{8,128}$/).optional().or(z.literal('')).default(''),
 
     // ── Security ───────────────────────────────────────────
     ALLOWED_ORIGINS: csv().default(''),
