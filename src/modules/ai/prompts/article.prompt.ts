@@ -1,9 +1,19 @@
 import type { ChatMessage } from '../providers/types'
+import type { ArticleType } from '../research'
 import type { OutlineSection } from './outline.prompt'
 
+/** Words per H2 section by article type (docs/content-rules.md §4 — no padding). */
+export const SECTION_WORDS: Record<ArticleType, string> = {
+  news: '100-180',
+  explainer: '150-250',
+  tutorial: '180-300',
+  comparison: '180-300',
+}
+
 /**
- * Prompt to write one H2 section (~150-200 words) in the article's voice.
- * The full outline is passed as context so sections don't repeat each other.
+ * Prompt to write one H2 section in the article's voice. The full outline is
+ * passed as context so sections don't repeat each other; facts and their
+ * sources come from the research fact sheet in the system prompt.
  */
 export function sectionPrompt(args: {
   topic: string
@@ -12,8 +22,9 @@ export function sectionPrompt(args: {
   allH2s: string[]
   /** Existing TechSahi posts this section may link to (internal links). */
   related?: Array<{ title: string; slug: string }>
+  articleType?: ArticleType
 }): ChatMessage[] {
-  const { topic, h1, section, allH2s, related = [] } = args
+  const { topic, h1, section, allH2s, related = [], articleType = 'explainer' } = args
   return [
     {
       role: 'user',
@@ -26,7 +37,8 @@ Write the section for this heading only:
 ${section.h3s.length ? `Cover these sub-points as H3 subsections:\n${section.h3s.map((h) => `### ${h}`).join('\n')}` : ''}
 
 Rules:
-- 150-200 words (up to 250 only if there are H3s). Shorter is better when nothing is lost.
+- About ${SECTION_WORDS[articleType]} words. Shorter is better when nothing is lost; never pad.
+- Every specific fact comes from the research fact sheet, with its source linked inline right after the claim.
 - Return Markdown starting with the "## ${section.h2}" heading, using the H3s above.
 - First sentence makes the section's main point. Then back it up with specifics.
 - Use a list or table if you're comparing items, listing specs or giving steps.

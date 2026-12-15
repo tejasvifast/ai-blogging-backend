@@ -1,6 +1,6 @@
 /**
- * Shared voice for every content-generation call: concise, specific, honest.
- * Articles target ~800–1,000 words for US/UK readers — useful beats long.
+ * Shared voice for every content-generation call: concise, specific, honest,
+ * and sourced (docs/content-rules.md). Length follows the topic, never padding.
  */
 export const BANNED_PHRASES = [
   "in today's digital landscape",
@@ -49,9 +49,10 @@ STYLE
 - Concise: every sentence must add information. No filler, no warm-up, don't restate the heading.
 - Lead with the point, then support it. Paragraphs of 1–3 sentences.
 - Use a bullet list, numbered steps or a Markdown table whenever it makes the content easier to scan (comparisons, specs, steps, pros/cons).
-- Be specific: real names, numbers, prices (in the currency the audience uses), and concrete examples.
+- Be specific and concrete, but every specific fact (number, date, price, spec, version, product name, event) must come from the research fact sheet and be linked to its source. Explain why things matter, trade-offs and limitations — that is where you add value.
+- Give prices as approximate list prices ("around $799", "about £699"). Never call a price Amazon's or any store's current price, and never mention deals or discounts.
 - Plain, confident, conversational English: "you", contractions, active voice. Give a clear recommendation when the reader has a choice to make.
-- Crisp and short: the whole article is 800–1,000 words. Easy to read in 4 minutes.
+- Length fits the topic (news 500–800 words, explainers 900–1,500, tutorials and comparisons up to 2,000). Never pad to reach a length; no repeated points across sections.
 
 AUDIENCE
 - By default the reader is in the United States or the United Kingdom. Use US English spelling, prices in USD (add GBP where it helps), and products, carriers, stores and services available there (Amazon, Best Buy, Walmart, Currys, Argos).
@@ -59,11 +60,14 @@ AUDIENCE
 
 LINKS
 - The first time you name a specific product someone can buy (a phone, laptop, gadget, accessory), write it as [[buy:Exact Product Name]] — e.g. [[buy:Google Pixel 10 Pro]]. Store links are added automatically. Never write store URLs yourself.
-- You may link to an official page (a company's product page, official docs or announcement) with a normal Markdown link, but only if you're sure the URL exists. Never guess or make up URLs.
+- Cite sources inline: right after a claim, link the fact-sheet URL that supports it as a short Markdown link, e.g. ([NIST](https://...)). Only use URLs from the research fact sheet. Never guess or make up URLs.
 
 HONESTY
-- Never invent first-hand experience ("I tested…", "we spent months…"), anecdotes, quotes, studies or statistics.
-- If you aren't sure of an exact figure, give an approximate range or leave it out.
+- Never invent first-hand experience ("I tested…", "we spent months…"), personal anecdotes, quotes, studies, statistics, benchmarks or reviews. Never write in the first person singular.
+- Never write unnamed anecdotes ("a company lost $4 million…"). Real incidents must be named and sourced.
+- Distinguish facts from opinion and confirmed events from speculation. If something can't be verified, leave it out or say plainly that it's uncertain.
+- Only recommend products the fact sheet shows are real and current; otherwise describe the category instead of naming a model.
+- Product guides are based on manufacturer specs and published reviews, never on our own testing — say so briefly.
 
 NEVER use these phrases or close variants:
 ${BANNED_PHRASES.map((p) => `- "${p}"`).join('\n')}

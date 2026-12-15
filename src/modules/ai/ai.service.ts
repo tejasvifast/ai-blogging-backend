@@ -20,7 +20,16 @@ import { OUTLINE_SYSTEM, outlinePrompt, type ArticleOutline } from './prompts/ou
 import { sectionPrompt, introPrompt } from './prompts/article.prompt'
 import { SEO_SYSTEM, seoPrompt, type SeoMetadata } from './prompts/seo.prompt'
 import { faqPrompt } from './prompts/faq.prompt'
+import { EDITORIAL_SYSTEM, editorialPrompt } from './prompts/editorial.prompt'
 import { findCoverImage } from './image.service'
+import { formatFactSheet, researchTopic, type ResearchSource } from './research'
+import {
+  appendSourcesSection,
+  checkArticleQuality,
+  clampAtWord,
+  decidePublication,
+  type EditorialScores,
+} from './quality'
 import { triggerRevalidation, postPaths } from '../revalidation/revalidation.service'
 
 export interface GenerateArticleInput {
@@ -51,6 +60,11 @@ class UsageTracker {
   cost = 0
   readonly models = new Set<string>()
 
+  /** Cost of calls made outside `generate` (e.g. the web-search research step). */
+  addCost(usd: number): void {
+    this.cost += usd
+  }
+
   record(result: GenerateResult): GenerateResult {
     this.promptTokens += result.usage.promptTokens
     this.completionTokens += result.usage.completionTokens
@@ -78,10 +92,60 @@ async function uniqueSlug(base: string): Promise<string> {
   return `${root}-${Date.now()}`
 }
 
+/** Research sources stored on a campaign item (WEB_SEARCH research mode). */
+async function campaignItemSources(itemId?: string): Promise<ResearchSource[]> {
+  if (!itemId) return []
+  const item = await prisma.campaignItem.findUnique({ where: { id: itemId }, select: { sources: true } })
+  const raw = Array.isArray(item?.sources) ? item.sources : []
+  return raw
+    .map((s) => s as { title?: unknown; url?: unknown })
+    .filter((s): s is { title?: string; url: string } => typeof s?.url === 'string' && /^https?:\/\//.test(s.url))
+    .map((s) => ({ title: typeof s.title === 'string' ? s.title : s.url, url: s.url }))
+}
+
+/** Editorial checklist pass (cheap model). Null if the model's reply is unusable. */
+async function scoreArticle(
+  input: GenerateArticleInput,
+  article: string,
+  factSheet: string | null,
+  usage: UsageTracker,
+): Promise<EditorialScores | null> {
+  try {
+    const res = usage.record(
+      await generate({
+        provider: input.provider,
+        system: EDITORIAL_SYSTEM,
+        messages: editorialPrompt({ topic: input.topic, article, factSheet }),
+        maxTokens: 1200,
+      }),
+    )
+    const s = extractJson<EditorialScores>(res.text)
+    const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0)
+    const list = (v: unknown) => (Array.isArray(v) ? v.map(String).slice(0, 20) : [])
+    return {
+      originality: num(s.originality),
+      accuracy: num(s.accuracy),
+      searchIntent: num(s.searchIntent),
+      readability: num(s.readability),
+      transparency: num(s.transparency),
+      unsupportedClaims: list(s.unsupportedClaims),
+      uncertainties: list(s.uncertainties),
+      ...(typeof s.primaryKeyword === 'string' ? { primaryKeyword: s.primaryKeyword } : {}),
+      secondaryKeywords: list(s.secondaryKeywords),
+    }
+  } catch (err) {
+    logger.warn('editorial checklist failed', { topic: input.topic, error: String(err) })
+    return null
+  }
+}
+
 /**
- * Full generation pipeline:
- *   outline → intro + sections (parallel) → FAQ → SEO → cover image → assemble → save
- * Every step's token usage and cost is logged to GenerationLog.
+ * Full generation pipeline (docs/content-rules.md):
+ *   research (web search → fact sheet) → outline → intro + sections (parallel)
+ *   → FAQ → SEO → links + sources → quality gate → cover image → save
+ * The gate decides: publish as requested, hold as DRAFT (unverified or weak),
+ * or fail the job (refusal/invented experience). Usage and cost go to
+ * GenerationLog, with the editorial report in its metadata.
  */
 export async function generateArticle(input: GenerateArticleInput): Promise<{
   postId: string
@@ -93,7 +157,6 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
   const angleNote = input.angle
     ? `ARTICLE ANGLE (stay on this; it's what readers are searching for right now):\n${input.angle}`
     : undefined
-  const system = buildSystemPrompt(angleNote)
   const contentModel = input.contentModel // undefined → provider default
 
   // Validate the category up front so we fail before spending tokens.
@@ -104,12 +167,35 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
   if (!category) throw new NotFoundError('Category not found')
 
   try {
+    // ── Step 0: Research (web search → fact sheet) ───────────
+    const research = await researchTopic({
+      topic: input.topic,
+      ...(input.angle ? { angle: input.angle } : {}),
+      seedSources: await campaignItemSources(input.campaignItemId),
+    })
+    usage.addCost(research.cost)
+    const sheet = research.sheet
+    const factSheet = sheet ? formatFactSheet(sheet) : null
+    const system = buildSystemPrompt(
+      [
+        angleNote,
+        factSheet ??
+          'NO RESEARCH IS AVAILABLE for this article. Do not state specific figures, prices, specs, dates, versions or product models; explain concepts and trade-offs generally.',
+      ]
+        .filter(Boolean)
+        .join('\n\n'),
+    )
+
     // ── Step 1: Outline (cheap model) ────────────────────────
     const outlineRes = usage.record(
       await generate({
         provider: input.provider,
         system: `${OUTLINE_SYSTEM}\n\n${dateContext()}`,
-        messages: outlinePrompt(input.topic, input.angle),
+        messages: outlinePrompt(
+          input.topic,
+          input.angle,
+          sheet && factSheet ? { articleType: sheet.articleType, factSheet } : undefined,
+        ),
         maxTokens: 1500,
       }),
     )
@@ -142,7 +228,14 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           provider: input.provider,
           model: contentModel,
           system,
-          messages: sectionPrompt({ topic: input.topic, h1: outline.h1, section, allH2s, related }),
+          messages: sectionPrompt({
+            topic: input.topic,
+            h1: outline.h1,
+            section,
+            allH2s,
+            related,
+            ...(sheet ? { articleType: sheet.articleType } : {}),
+          }),
           maxTokens: 700,
           temperature: 0.85,
         }),
@@ -176,17 +269,32 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
       .filter(Boolean)
       .join('\n\n')
 
-    // Products → store search links; dead model-written links → plain text.
+    // Products → store search links; Sources list from the research; dead links → plain text.
     const linked = await verifyLinks(
-      keepKnownInternalLinks(
-        expandBuyLinks(body, detectMarket(input.topic, input.angle, outline.h1)),
-        related.map((r) => r.slug),
+      appendSourcesSection(
+        keepKnownInternalLinks(
+          expandBuyLinks(body, detectMarket(input.topic, input.angle, outline.h1)),
+          related.map((r) => r.slug),
+        ),
+        sheet?.sources ?? [],
       ),
     )
     const disclosure = affiliateDisclosure(linked)
 
     // Sanitize in case the model emitted inline HTML.
     const content = sanitizeHtml(disclosure ? `${linked}\n\n${disclosure}` : linked)
+
+    // ── Quality gate (deterministic checks + editorial checklist) ──
+    const report = checkArticleQuality(content)
+    if (report.hardFailures.length) {
+      // Unusable draft (refusal text, invented experience…): fail so the job retries.
+      throw new ServiceUnavailableError(`Quality gate rejected the article: ${report.hardFailures.join('; ')}`)
+    }
+    const scores = await scoreArticle(input, content, factSheet, usage)
+    const gate = decidePublication({ researched: Boolean(sheet), report, scores })
+    if (gate.decision === 'draft') {
+      logger.warn('article held as draft by quality gate', { topic: input.topic, reasons: gate.reasons })
+    }
 
     // ── Step 4: SEO metadata ─────────────────────────────────
     const seoRes = usage.record(
@@ -215,10 +323,14 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
 
     // ── Step 6: Persist ──────────────────────────────────────
     const slug = await uniqueSlug(outline.h1)
+    // Never publish (now or on a schedule) unless the gate passed.
+    const passed = gate.decision === 'publish'
     const scheduledFor =
-      input.scheduledFor && input.scheduledFor.getTime() > Date.now() ? input.scheduledFor : null
+      passed && input.scheduledFor && input.scheduledFor.getTime() > Date.now() ? input.scheduledFor : null
     const scheduled = scheduledFor !== null
-    const publish = !scheduled && (input.autoPublish === true || Boolean(input.scheduledFor))
+    const publish = passed && !scheduled && (input.autoPublish === true || Boolean(input.scheduledFor))
+    const metaTitle = clampAtWord(seo.metaTitle || outline.h1, 60)
+    const metaDescription = clampAtWord(seo.metaDescription || deriveExcerpt(content, 160), 160)
     const primaryModel = contentModel ?? outlineRes.model
     const provider = input.provider ?? outlineRes.provider
 
@@ -228,8 +340,8 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         slug,
         content,
         excerpt: (seo.excerpt || deriveExcerpt(content)).slice(0, 300),
-        metaTitle: (seo.metaTitle || outline.h1).slice(0, 70),
-        metaDescription: (seo.metaDescription || deriveExcerpt(content, 160)).slice(0, 200),
+        metaTitle,
+        metaDescription,
         keywords: (seo.keywords ?? []).slice(0, 12),
         coverImage: cover?.url ?? null,
         coverImageAlt: cover?.alt ?? null,
@@ -273,6 +385,37 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           sections: outline.sections.length,
           hadCoverImage: Boolean(cover),
           ...(input.angle ? { angle: input.angle } : {}),
+          // Editorial report (docs/content-rules.md §12) for review in the admin/logs.
+          editorial: {
+            decision: gate.decision,
+            reasons: gate.reasons,
+            articleType: sheet?.articleType ?? null,
+            research: sheet
+              ? { facts: sheet.facts.length, searches: research.searches }
+              : { unavailable: research.unavailableReason ?? 'unknown' },
+            seoTitle: metaTitle,
+            metaDescription,
+            slug,
+            primaryKeyword: scores?.primaryKeyword ?? null,
+            secondaryKeywords: scores?.secondaryKeywords ?? seo.keywords ?? [],
+            sources: (sheet?.sources ?? [])
+              .filter((s) => content.includes(s.url))
+              .map((s) => ({ title: s.title, url: s.url })),
+            internalLinks: [...content.matchAll(/\]\((\/blog\/[a-z0-9-]+)\)/g)].map((m) => m[1]!),
+            checklist: scores
+              ? {
+                  originality: scores.originality,
+                  accuracy: scores.accuracy,
+                  searchIntent: scores.searchIntent,
+                  readability: scores.readability,
+                  transparency: scores.transparency,
+                }
+              : null,
+            unsupportedClaims: scores?.unsupportedClaims ?? [],
+            unsupportedFigures: report.unsupportedFigures,
+            externalSources: report.externalSources,
+            uncertainties: [...(sheet?.uncertainties ?? []), ...(scores?.uncertainties ?? [])].slice(0, 20),
+          },
           ...(input.campaignItemId ? { campaignItemId: input.campaignItemId } : {}),
         } satisfies Prisma.InputJsonValue,
       },
