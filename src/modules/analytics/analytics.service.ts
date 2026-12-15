@@ -37,7 +37,7 @@ interface ReportLike {
   }> | null
 }
 
-type Row = Record<string, string | number>
+export type Row = Record<string, string | number>
 
 /**
  * Flatten GA4 report rows into plain objects: dimension values stay strings,
@@ -74,7 +74,7 @@ export function isGaConfigured(): boolean {
 
 let client: BetaAnalyticsDataClient | null = null
 
-function getClient(): BetaAnalyticsDataClient {
+export function getClient(): BetaAnalyticsDataClient {
   if (!client) {
     const key = JSON.parse(Buffer.from(env.GA4_CREDENTIALS_BASE64, 'base64').toString('utf8')) as {
       client_email: string
@@ -87,8 +87,8 @@ function getClient(): BetaAnalyticsDataClient {
   return client
 }
 
-const num = (row: Row | undefined, key: string): number => Number(row?.[key] ?? 0)
-const str = (row: Row, key: string): string => String(row[key] ?? '')
+export const num = (row: Row | undefined, key: string): number => Number(row?.[key] ?? 0)
+export const str = (row: Row, key: string): string => String(row[key] ?? '')
 
 async function fetchOverview(range: GaRange): Promise<GaOverview> {
   const ga = getClient()

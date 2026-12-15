@@ -17,3 +17,10 @@ adminAnalyticsRouter.get(
   validate({ query: gaQuerySchema }),
   asyncHandler(controller.gaOverview),
 )
+
+/** @route GET /admin/analytics/audience — which posts/searches bring US/UK readers */
+adminAnalyticsRouter.get(
+  '/audience',
+  requireRole('ADMIN', 'EDITOR'),
+  asyncHandler(controller.audience),
+)
