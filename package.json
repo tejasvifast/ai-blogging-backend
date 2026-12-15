@@ -28,7 +28,9 @@
     "affiliate:retag": "tsx src/scripts/retagAffiliateLinks.ts",
     "test": "jest --runInBand",
     "test:watch": "jest --watch",
-    "test:coverage": "jest --coverage"
+    "test:coverage": "jest --coverage",
+    "quality:content": "tsx src/scripts/contentAudit.ts",
+    "quality": "npm run typecheck && npm run lint && npm test"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"
