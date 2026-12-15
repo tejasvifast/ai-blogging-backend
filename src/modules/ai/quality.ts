@@ -170,6 +170,8 @@ export interface EditorialScores {
   searchIntent: number
   readability: number
   transparency: number
+  /** A worked example, correct command/code, decision checklist or "when not to use". */
+  practicalValue: number
   unsupportedClaims: string[]
   uncertainties: string[]
   primaryKeyword?: string
@@ -195,7 +197,9 @@ export function decidePublication(args: {
   if (!researched) reasons.push('research unavailable — facts not verified')
   if (!scores) reasons.push('editorial checklist unavailable')
   else {
-    const low = (['originality', 'accuracy', 'searchIntent', 'readability', 'transparency'] as const).filter(
+    const low = (
+      ['originality', 'accuracy', 'searchIntent', 'readability', 'transparency', 'practicalValue'] as const
+    ).filter(
       (k) => !(scores[k] >= MIN_EDITORIAL_SCORE),
     )
     if (low.length) reasons.push(`editorial checklist below ${MIN_EDITORIAL_SCORE}/5: ${low.join(', ')}`)

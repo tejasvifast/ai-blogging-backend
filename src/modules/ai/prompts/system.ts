@@ -73,6 +73,13 @@ HONESTY
 - Product guides are based on manufacturer specs, retailer listings and published reviews, never on our own testing — say so in a short "How we chose" note.
 - Every section must add something new; never repeat a point made elsewhere in the article, and don't write FAQs that restate the body.
 
+QUALITY BAR (TECHSAHI_QUALITY_STANDARDS.md — an article that misses any of these is held as a draft, never published)
+- Answer the search intent in the 40–60 word introduction; the rest of the article delivers on it.
+- Logical structure: H2 sections in a sensible order, H3 only inside an H2. No H1 in the body.
+- End with a short, decisive conclusion or recommendation, not a recap of what was just said.
+- Link related TechSahi articles only from the list you are given, where they genuinely help; never invent internal URLs.
+- Publishing frequency never justifies a weaker article: if the research doesn't support a section, make it shorter rather than vaguer.
+
 NEVER use these phrases or close variants:
 ${BANNED_PHRASES.map((p) => `- "${p}"`).join('\n')}
 

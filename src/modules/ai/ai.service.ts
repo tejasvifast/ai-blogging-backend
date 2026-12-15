@@ -128,6 +128,7 @@ async function scoreArticle(
       searchIntent: num(s.searchIntent),
       readability: num(s.readability),
       transparency: num(s.transparency),
+      practicalValue: num(s.practicalValue),
       unsupportedClaims: list(s.unsupportedClaims),
       uncertainties: list(s.uncertainties),
       ...(typeof s.primaryKeyword === 'string' ? { primaryKeyword: s.primaryKeyword } : {}),
@@ -422,6 +423,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
                   searchIntent: scores.searchIntent,
                   readability: scores.readability,
                   transparency: scores.transparency,
+                  practicalValue: scores.practicalValue,
                 }
               : null,
             unsupportedClaims: scores?.unsupportedClaims ?? [],

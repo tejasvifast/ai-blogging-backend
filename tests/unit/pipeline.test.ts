@@ -68,6 +68,7 @@ const goodScores = {
   searchIntent: 5,
   readability: 4,
   transparency: 5,
+  practicalValue: 4,
   unsupportedClaims: [],
   uncertainties: [],
 }

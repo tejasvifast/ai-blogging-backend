@@ -75,6 +75,7 @@ const good: EditorialScores = {
   searchIntent: 5,
   readability: 4,
   transparency: 4,
+  practicalValue: 4,
   unsupportedClaims: [],
   uncertainties: [],
 }
