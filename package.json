@@ -22,6 +22,9 @@
     "prisma:deploy": "prisma migrate deploy",
     "prisma:studio": "prisma studio",
     "db:seed": "tsx prisma/seed.ts",
+    "indexnow:all": "tsx src/scripts/indexNowAll.ts",
+    "seo:notify-all": "tsx src/scripts/indexNowAll.ts",
+    "covers:backfill": "tsx src/scripts/backfillCovers.ts",
     "test": "jest --runInBand",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage"

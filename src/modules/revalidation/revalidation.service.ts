@@ -1,5 +1,7 @@
 import { env } from '../../config/env'
 import { logger } from '../../config/logger'
+import { pingIndexNow, toSiteUrls } from '../seo/indexNow'
+import { notifyGoogle } from '../seo/googleSitemap'
 
 /**
  * Build the set of frontend paths affected by a post change.
@@ -11,12 +13,17 @@ export function postPaths(slug: string, categorySlug?: string | null): string[] 
 }
 
 /**
- * Tell the Next.js frontend to revalidate (ISR) the given paths. Best-effort:
+ * Tell the Next.js frontend to revalidate (ISR) the given paths, and notify
+ * search engines (IndexNow + Google sitemap re-submit). Best-effort:
  * a revalidation failure must never break the mutation that triggered it, so
  * errors are logged and swallowed.
  */
 export async function triggerRevalidation(paths: string[]): Promise<void> {
   if (paths.length === 0) return
+  // The same public pages changed, so let search engines know too:
+  // IndexNow (Bing & co.) and a throttled sitemap re-submit for Google.
+  void pingIndexNow(toSiteUrls(paths))
+  void notifyGoogle(paths)
 
   const url = `${env.FRONTEND_URL}/api/revalidate`
   try {

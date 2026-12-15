@@ -31,11 +31,13 @@ const unsplash = unsplashConfigured
  * Find a cover image for a set of keywords: search Unsplash, then (if
  * configured) re-host on Cloudinary so we don't hotlink. Returns null when
  * image services aren't configured or nothing is found — the pipeline treats
- * a cover image as optional.
+ * a cover image as optional. `avoid` holds cover URLs already used on the
+ * site, so two posts don't share a photo.
  */
 export async function findCoverImage(
   keywords: string[],
   altText: string,
+  avoid: Iterable<string> = [],
 ): Promise<CoverImage | null> {
   if (!unsplash) {
     logger.debug('Unsplash not configured — skipping cover image')
@@ -45,14 +47,16 @@ export async function findCoverImage(
   const query = keywords.slice(0, 3).join(' ') || 'blog'
 
   try {
-    const result = await unsplash.search.getPhotos({ query, perPage: 5, orientation: 'landscape' })
-    const photo = result.response?.results?.[0]
+    const used = new Set([...avoid].map((u) => u.split('?')[0]))
+    const result = await unsplash.search.getPhotos({ query, perPage: 10, orientation: 'landscape' })
+    const photo = result.response?.results?.find((p) => !used.has(p.urls.raw.split('?')[0]))
     if (!photo) {
       logger.debug('No Unsplash results', { query })
       return null
     }
 
-    const sourceUrl = photo.urls.regular
+    // 1600px wide: Google Discover only shows large previews for images ≥1200px.
+    const sourceUrl = `${photo.urls.raw}&w=1600&h=900&fit=crop&q=80&fm=jpg`
     const credit = photo.user?.name ? `Photo by ${photo.user.name} on Unsplash` : undefined
     const alt = photo.alt_description || altText
 
