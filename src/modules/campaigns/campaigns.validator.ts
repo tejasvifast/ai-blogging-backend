@@ -24,7 +24,7 @@ export const createCampaignSchema = z
     .string()
     .regex(/^[A-Za-z]{2}$/, 'Use a 2-letter country code')
     .transform((g) => g.toUpperCase())
-    .default('IN'),
+    .default('US'),
   categoryId: cuid,
   tagIds: z.array(cuid).max(20).optional(),
   provider: z.enum(['anthropic', 'openai']).optional(),

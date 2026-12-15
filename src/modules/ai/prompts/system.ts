@@ -1,6 +1,6 @@
 /**
  * Shared voice for every content-generation call: concise, specific, honest.
- * Articles target ~1,000–1,300 words — useful beats long.
+ * Articles target ~800–1,000 words for US/UK readers — useful beats long.
  */
 export const BANNED_PHRASES = [
   "in today's digital landscape",
@@ -51,6 +51,15 @@ STYLE
 - Use a bullet list, numbered steps or a Markdown table whenever it makes the content easier to scan (comparisons, specs, steps, pros/cons).
 - Be specific: real names, numbers, prices (in the currency the audience uses), and concrete examples.
 - Plain, confident, conversational English: "you", contractions, active voice. Give a clear recommendation when the reader has a choice to make.
+- Crisp and short: the whole article is 800–1,000 words. Easy to read in 4 minutes.
+
+AUDIENCE
+- By default the reader is in the United States or the United Kingdom. Use US English spelling, prices in USD (add GBP where it helps), and products, carriers, stores and services available there (Amazon, Best Buy, Walmart, Currys, Argos).
+- If the topic or angle names another country (e.g. "in India", ₹ prices), write for that country instead, with its currency and stores.
+
+LINKS
+- The first time you name a specific product someone can buy (a phone, laptop, gadget, accessory), write it as [[buy:Exact Product Name]] — e.g. [[buy:Google Pixel 10 Pro]]. Store links are added automatically. Never write store URLs yourself.
+- You may link to an official page (a company's product page, official docs or announcement) with a normal Markdown link, but only if you're sure the URL exists. Never guess or make up URLs.
 
 HONESTY
 - Never invent first-hand experience ("I tested…", "we spent months…"), anecdotes, quotes, studies or statistics.

@@ -4,6 +4,13 @@ import { logger } from '../../config/logger'
 import { NotFoundError, ServiceUnavailableError } from '../../utils/errors'
 import { extractJson } from '../../utils/json'
 import { sanitizeHtml } from '../../utils/sanitize'
+import {
+  affiliateDisclosure,
+  detectMarket,
+  expandBuyLinks,
+  keepKnownInternalLinks,
+  verifyLinks,
+} from './links'
 import { toSlug, readingTimeMinutes, deriveExcerpt } from '../../utils/text'
 import { generate } from './providers'
 import type { AIProviderName, GenerateResult } from './providers/types'
@@ -112,6 +119,14 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     }
     const allH2s = outline.sections.map((s) => s.h2)
 
+    // Recent published posts the sections may link to (internal links).
+    const related = await prisma.post.findMany({
+      where: { status: 'PUBLISHED', publishedAt: { lte: new Date() } },
+      select: { title: true, slug: true },
+      orderBy: { publishedAt: 'desc' },
+      take: 40,
+    })
+
     // ── Step 2: Intro + sections (parallel) ──────────────────
     const [introRes, ...sectionResults] = await Promise.all([
       generate({
@@ -127,7 +142,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           provider: input.provider,
           model: contentModel,
           system,
-          messages: sectionPrompt({ topic: input.topic, h1: outline.h1, section, allH2s }),
+          messages: sectionPrompt({ topic: input.topic, h1: outline.h1, section, allH2s, related }),
           maxTokens: 700,
           temperature: 0.85,
         }),
@@ -161,8 +176,17 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
       .filter(Boolean)
       .join('\n\n')
 
+    // Products → store search links; dead model-written links → plain text.
+    const linked = await verifyLinks(
+      keepKnownInternalLinks(
+        expandBuyLinks(body, detectMarket(input.topic, input.angle, outline.h1)),
+        related.map((r) => r.slug),
+      ),
+    )
+    const disclosure = affiliateDisclosure(linked)
+
     // Sanitize in case the model emitted inline HTML.
-    const content = sanitizeHtml(body)
+    const content = sanitizeHtml(disclosure ? `${linked}\n\n${disclosure}` : linked)
 
     // ── Step 4: SEO metadata ─────────────────────────────────
     const seoRes = usage.record(

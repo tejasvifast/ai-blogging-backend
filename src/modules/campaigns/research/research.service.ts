@@ -5,6 +5,7 @@ import type { AIProviderName } from '../../ai/providers/types'
 import { researchWithWebSearch } from './webSearch.research'
 import { researchWithGoogleTrends } from './googleTrends.research'
 import type { ResearchedTopic, ResearchResult } from './types'
+import { formatAudienceForPrompt, getAudienceInsights } from '../../analytics/audience.service'
 
 /** Extra research rounds to top up when dedupe drops too many ideas. */
 const MAX_ROUNDS = 3
@@ -60,6 +61,8 @@ export async function researchTopics(input: ResearchTopicsInput): Promise<Resear
     take: 2000,
   })
   const existing = [...posts.map((p) => p.title), ...(input.alsoExclude ?? [])]
+  // Steer ideas towards what US/UK readers already read and search for.
+  const audience = formatAudienceForPrompt(await getAudienceInsights())
 
   const topics: ResearchedTopic[] = []
   const rounds: Record<string, unknown>[] = []
@@ -73,6 +76,7 @@ export async function researchTopics(input: ResearchTopicsInput): Promise<Resear
       count: Math.min(need + Math.ceil(need * 0.2) + 1, 130),
       geo: input.geo,
       exclude: [...topics.map((t) => t.title), ...existing.slice(0, 60)],
+      ...(audience ? { audience } : {}),
     }
     const res =
       input.mode === 'WEB_SEARCH'
