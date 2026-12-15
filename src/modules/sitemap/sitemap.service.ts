@@ -3,6 +3,10 @@ import { prisma } from '../../config/database'
 import { env } from '../../config/env'
 
 const BASE = env.FRONTEND_URL.replace(/\/$/, '')
+const SITE_NAME = 'TechSahi'
+const SITE_DESCRIPTION = 'Clear, practical guides to AI, software and gadgets.'
+/** Same threshold as the frontend's tag page: thinner tags are noindex, so not listed. */
+const MIN_INDEXABLE_TAG_POSTS = 3
 
 /** Escape the five XML special characters. */
 function xml(s: string): string {
@@ -14,9 +18,10 @@ function xml(s: string): string {
     .replace(/'/g, '&apos;')
 }
 
-/** XML sitemap of static pages + published posts + categories. */
+/** XML sitemap of static pages + published posts + categories, indexable tags and authors. */
 export async function buildSitemap(): Promise<string> {
-  const [posts, categories] = await Promise.all([
+  const live = { status: PostStatus.PUBLISHED, publishedAt: { lte: new Date() } }
+  const [posts, categories, tags, authors] = await Promise.all([
     prisma.post.findMany({
       where: { status: PostStatus.PUBLISHED, publishedAt: { lte: new Date() } },
       select: { slug: true, updatedAt: true },
@@ -27,6 +32,8 @@ export async function buildSitemap(): Promise<string> {
       where: { posts: { some: { status: PostStatus.PUBLISHED } } },
       select: { slug: true },
     }),
+    prisma.tag.findMany({ select: { slug: true, _count: { select: { posts: { where: live } } } } }),
+    prisma.user.findMany({ where: { posts: { some: live } }, select: { id: true } }),
   ])
 
   const urls: string[] = [
@@ -37,6 +44,16 @@ export async function buildSitemap(): Promise<string> {
   for (const c of categories) {
     urls.push(
       `<url><loc>${xml(BASE)}/category/${xml(c.slug)}</loc><changefreq>weekly</changefreq><priority>0.6</priority></url>`,
+    )
+  }
+  for (const t of tags.filter((t) => t._count.posts >= MIN_INDEXABLE_TAG_POSTS)) {
+    urls.push(
+      `<url><loc>${xml(BASE)}/tag/${xml(t.slug)}</loc><changefreq>weekly</changefreq><priority>0.4</priority></url>`,
+    )
+  }
+  for (const a of authors) {
+    urls.push(
+      `<url><loc>${xml(BASE)}/author/${xml(a.id)}</loc><changefreq>weekly</changefreq><priority>0.4</priority></url>`,
     )
   }
   for (const p of posts) {
@@ -77,9 +94,9 @@ export async function buildRss(limit = 20): Promise<string> {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0">
   <channel>
-    <title>${xml('Blog')}</title>
+    <title>${xml(SITE_NAME)}</title>
     <link>${xml(BASE)}</link>
-    <description>${xml('Latest articles')}</description>
+    <description>${xml(SITE_DESCRIPTION)}</description>
     <language>en</language>
     <lastBuildDate>${new Date().toUTCString()}</lastBuildDate>
 ${items}
