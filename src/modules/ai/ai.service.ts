@@ -285,7 +285,11 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     const content = sanitizeHtml(disclosure ? `${linked}\n\n${disclosure}` : linked)
 
     // ── Quality gate (deterministic checks + editorial checklist) ──
-    const report = checkArticleQuality(content)
+    const report = checkArticleQuality(content, {
+      // Only URLs the research actually found count as real citations.
+      allowedSources: (sheet?.sources ?? []).map((s) => s.url),
+      expectedH2s: allH2s,
+    })
     if (report.hardFailures.length) {
       // Unusable draft (refusal text, invented experience…): fail so the job retries.
       throw new ServiceUnavailableError(`Quality gate rejected the article: ${report.hardFailures.join('; ')}`)
@@ -319,7 +323,16 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     }
 
     // ── Step 5: Cover image (optional) ───────────────────────
-    const cover = await findCoverImage(seo.keywords ?? [], outline.h1)
+    // Skip photos other posts already use, so the homepage doesn't repeat images.
+    const usedCovers = await prisma.post.findMany({
+      where: { coverImage: { not: null } },
+      select: { coverImage: true },
+    })
+    const cover = await findCoverImage(
+      seo.keywords ?? [],
+      outline.h1,
+      usedCovers.map((p) => p.coverImage!),
+    )
 
     // ── Step 6: Persist ──────────────────────────────────────
     const slug = await uniqueSlug(outline.h1)
@@ -413,6 +426,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
               : null,
             unsupportedClaims: scores?.unsupportedClaims ?? [],
             unsupportedFigures: report.unsupportedFigures,
+            uncitedLinks: report.uncitedLinks,
             externalSources: report.externalSources,
             uncertainties: [...(sheet?.uncertainties ?? []), ...(scores?.uncertainties ?? [])].slice(0, 20),
           },

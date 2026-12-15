@@ -41,14 +41,56 @@ const FIGURE = /(\d[\d,.]*\s?%|[$£₹€]\s?\d|\b\d+(\.\d+)?\s?[x×]\s(faster|s
 const MD_LINK = /\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\)/g
 
 export const MIN_EXTERNAL_SOURCES = 2
-/** Paragraphs with figures but no link nearby before the article is held back. */
-export const MAX_UNSUPPORTED_FIGURES = 2
+/** Any statistic/price/multiplier without a source link in its paragraph holds the article. */
+export const MAX_UNSUPPORTED_FIGURES = 0
+/** A section shorter than this is treated as missing (truncated or failed generation). */
+export const MIN_SECTION_WORDS = 40
+export const MIN_INTRO_WORDS = 20
 
 export interface QualityReport {
   hardFailures: string[]
   softFailures: string[]
   externalSources: number
   unsupportedFigures: string[]
+  /** External links that weren't among the researched sources (possible fabricated citations). */
+  uncitedLinks: string[]
+}
+
+export interface QualityOptions {
+  /** URLs the research step actually found; any other external link is suspect. */
+  allowedSources?: string[]
+  /** H2 headings the outline planned; a missing or empty one means an incomplete article. */
+  expectedH2s?: string[]
+}
+
+const words = (s: string) => s.split(/\s+/).filter(Boolean).length
+const normUrl = (u: string) => u.replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase()
+const normHeading = (h: string) => h.replace(/[*_`]/g, '').trim().toLowerCase()
+
+/** Hard failures for truncated or incomplete articles (missing/empty sections, cut-off ending). */
+export function checkCompleteness(markdown: string, expectedH2s: string[] = []): string[] {
+  const problems: string[] = []
+  const text = withoutCode(markdown)
+  const parts = text.split(/^##\s+/m)
+  if (words(parts[0] ?? '') < MIN_INTRO_WORDS) problems.push('missing or too-short introduction')
+  const sections = new Map(
+    parts.slice(1).map((p) => {
+      const [heading = '', ...rest] = p.split('\n')
+      return [normHeading(heading), rest.join('\n')] as const
+    }),
+  )
+  for (const h2 of expectedH2s) {
+    const body = sections.get(normHeading(h2))
+    if (body === undefined) problems.push(`missing section "${h2}"`)
+    else if (words(body) < MIN_SECTION_WORDS) problems.push(`section "${h2}" is nearly empty`)
+  }
+  const end = text.replace(/\s+$/, '')
+  // Sources lists, tables and disclosures end without full stops; prose must not stop mid-sentence.
+  const lastLine = end.split('\n').pop() ?? ''
+  if (!/^\s*([-*|]|\d+\.)/.test(lastLine) && !/[.!?)"'*:\]]$/.test(end)) {
+    problems.push('article ends mid-sentence (truncated output)')
+  }
+  return problems
 }
 
 /** Markdown with fenced code blocks removed (code isn't prose to check). */
@@ -68,7 +110,7 @@ function externalSourceUrls(md: string): string[] {
 }
 
 /** Deterministic checks on the assembled article Markdown. */
-export function checkArticleQuality(markdown: string): QualityReport {
+export function checkArticleQuality(markdown: string, opts: QualityOptions = {}): QualityReport {
   const text = withoutCode(markdown)
   const hardFailures: string[] = []
   const hit = (patterns: RegExp[], label: string) => {
@@ -83,8 +125,12 @@ export function checkArticleQuality(markdown: string): QualityReport {
   hit(REFUSAL_PATTERNS, 'model refusal or meta text')
   hit(FIRST_PERSON_PATTERNS, 'invented first-person experience')
   hit(PLACEHOLDER_PATTERNS, 'placeholder text')
+  if (opts.expectedH2s) hardFailures.push(...checkCompleteness(markdown, opts.expectedH2s))
 
-  const externalSources = externalSourceUrls(text).length
+  const external = externalSourceUrls(text)
+  const externalSources = external.length
+  const allowed = opts.allowedSources ? new Set(opts.allowedSources.map(normUrl)) : null
+  const uncitedLinks = allowed ? external.filter((u) => !allowed.has(normUrl(u))) : []
   const unsupportedFigures = text
     .split(/\n{2,}/)
     .filter((p) => !/^\s*#/.test(p) && FIGURE.test(p) && !/\]\(https?:\/\//.test(p))
@@ -97,7 +143,10 @@ export function checkArticleQuality(markdown: string): QualityReport {
   if (unsupportedFigures.length > MAX_UNSUPPORTED_FIGURES) {
     softFailures.push(`${unsupportedFigures.length} paragraphs state figures without a linked source`)
   }
-  return { hardFailures, softFailures, externalSources, unsupportedFigures }
+  if (uncitedLinks.length) {
+    softFailures.push(`${uncitedLinks.length} link(s) not found by the research (possible fabricated citations)`)
+  }
+  return { hardFailures, softFailures, externalSources, unsupportedFigures, uncitedLinks }
 }
 
 /**

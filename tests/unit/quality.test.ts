@@ -1,6 +1,7 @@
 import {
   appendSourcesSection,
   checkArticleQuality,
+  checkCompleteness,
   clampAtWord,
   decidePublication,
   type EditorialScores,
@@ -77,7 +78,7 @@ const good: EditorialScores = {
   unsupportedClaims: [],
   uncertainties: [],
 }
-const clean = { hardFailures: [], softFailures: [], externalSources: 3, unsupportedFigures: [] }
+const clean = { hardFailures: [], softFailures: [], externalSources: 3, unsupportedFigures: [], uncitedLinks: [] }
 
 describe('decidePublication', () => {
   it('publishes only when researched, clean and well scored', () => {
@@ -151,5 +152,36 @@ describe('clampAtWord', () => {
     expect(clampAtWord('Post-quantum cryptography, explained for busy engineering teams today', 40)).toBe(
       'Post-quantum cryptography, explained for',
     )
+  })
+})
+
+describe('stricter gate', () => {
+  it('holds back a single unsourced statistic', () => {
+    const r = checkArticleQuality(`${sourced}\n\nAdoption grew 37% last year.`)
+    expect(r.softFailures).toEqual(['1 paragraphs state figures without a linked source'])
+  })
+
+  it('flags links the research never found as possible fabricated citations', () => {
+    const md = `${sourced}\n\nSee [this study](https://made-up-journal.example.com/ai-2026).`
+    const r = checkArticleQuality(md, {
+      allowedSources: ['https://csrc.nist.gov/pubs/fips/203/final/', 'https://www.cisa.gov/quantum'],
+    })
+    expect(r.uncitedLinks).toEqual(['https://made-up-journal.example.com/ai-2026'])
+    expect(r.softFailures.at(-1)).toMatch(/possible fabricated citations/)
+  })
+
+  it('treats missing, empty or truncated sections as incomplete', () => {
+    const intro = 'This article explains post-quantum cryptography and what teams should do next, with sources for every single claim we make in this guide.'
+    const body = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(' ') + '.'
+    const complete = `${intro}\n\n## What changed\n\n${body(60)}\n\n## What to do\n\n${body(60)}`
+    expect(checkCompleteness(complete, ['What changed', 'What to do'])).toEqual([])
+    expect(checkCompleteness(complete, ['What changed', 'Costs'])).toEqual(['missing section "Costs"'])
+    expect(checkCompleteness(`${intro}\n\n## What changed\n\nToo short.`, ['What changed'])[0]).toMatch(/nearly empty/)
+    expect(checkCompleteness(`${complete} and then the model stopped mid`, [])).toEqual([
+      'article ends mid-sentence (truncated output)',
+    ])
+    expect(checkArticleQuality(complete, { expectedH2s: ['Missing'] }).hardFailures).toEqual([
+      'missing section "Missing"',
+    ])
   })
 })
