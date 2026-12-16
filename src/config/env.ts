@@ -54,6 +54,14 @@ const envSchema = z
     OPENAI_API_KEY: z.string().optional().default(''),
     DEFAULT_AI_PROVIDER: z.enum(['anthropic', 'openai']).default('anthropic'),
     DEFAULT_AI_MODEL: z.string().default('claude-haiku-4-5-20251001'),
+    // Research (web search + reading sources) and the post-writing fact check need a stronger
+    // reader than the writer model (TECHSAHI_QUALITY_STANDARDS.md §2).
+    RESEARCH_AI_MODEL: z.string().default('claude-sonnet-5-5'),
+    // Every AI article waits for an editor's "Approve & publish", even when it passes review.
+    REQUIRE_EDITOR_APPROVAL: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((v) => v === 'true'),
 
     // ── Images ─────────────────────────────────────────────
     CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),

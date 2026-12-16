@@ -30,6 +30,14 @@ enum PostStatus {
   ARCHIVED
 }
 
+/// Editorial review of an article (TECHSAHI_QUALITY_STANDARDS.md §2). Only PASS may be
+/// published; with REQUIRE_EDITOR_APPROVAL an editor still approves it.
+enum ReviewStatus {
+  PASS
+  NEEDS_REVISION
+  FAIL
+}
+
 // ── Models ─────────────────────────────────────────────────────
 
 model User {
@@ -54,13 +62,13 @@ model User {
 }
 
 model Post {
-  id            String  @id @default(cuid())
-  title         String
-  slug          String  @unique
-  excerpt       String? @db.Text
-  content       String  @db.Text
-  coverImage    String?
-  coverImageAlt String?
+  id               String  @id @default(cuid())
+  title            String
+  slug             String  @unique
+  excerpt          String? @db.Text
+  content          String  @db.Text
+  coverImage       String?
+  coverImageAlt    String?
   /// Attribution required by Unsplash's license, e.g. "Photo by X on Unsplash".
   coverImageCredit String?
 
@@ -90,6 +98,10 @@ model Post {
   scheduledFor DateTime?
   createdAt    DateTime  @default(now())
   updatedAt    DateTime  @updatedAt
+
+  /// Latest editorial review (null = never reviewed, e.g. hand-written posts).
+  reviewStatus ReviewStatus?
+  reviews      ArticleReview[]
 
   @@index([slug])
   @@index([status, publishedAt])
@@ -201,6 +213,8 @@ enum ResearchMode {
 enum CampaignItemStatus {
   PENDING
   GENERATING
+  /// Article written and reviewed; waiting for an editor's "Approve & publish".
+  AWAITING_APPROVAL
   SCHEDULED
   PUBLISHED
   FAILED
@@ -254,4 +268,24 @@ model CampaignItem {
 
   @@index([campaignId, position])
   @@index([status])
+}
+
+/// One editorial review of a post: the automated review after generation, a re-review
+/// after edits, or an editor's approval/override. Append-only history.
+model ArticleReview {
+  id        String       @id @default(cuid())
+  postId    String
+  post      Post         @relation(fields: [postId], references: [id], onDelete: Cascade)
+  status    ReviewStatus
+  /// 'gate' for the automated review, 'editor:<userId>' for a human decision.
+  decidedBy String
+  reasons   Json
+  /// Claim → source → verdict table (ai/factcheck.ts) plus the fact-check pass.
+  claims    Json?
+  /// Research brief, sources and gaps the article was written from.
+  research  Json?
+  note      String?      @db.Text
+  createdAt DateTime     @default(now())
+
+  @@index([postId, createdAt])
 }

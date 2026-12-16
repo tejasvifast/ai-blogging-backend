@@ -3,7 +3,7 @@ import {
   checkArticleQuality,
   checkCompleteness,
   clampAtWord,
-  decidePublication,
+  decideReview,
   type EditorialScores,
 } from '../../src/modules/ai/quality'
 import { formatFactSheet, normaliseFactSheet } from '../../src/modules/ai/research'
@@ -81,33 +81,38 @@ const good: EditorialScores = {
 }
 const clean = { hardFailures: [], softFailures: [], externalSources: 3, unsupportedFigures: [], uncitedLinks: [] }
 
-describe('decidePublication', () => {
-  it('publishes only when researched, clean and well scored', () => {
-    expect(decidePublication({ researched: true, report: clean, scores: good }).decision).toBe('publish')
+const verified = [{ text: 'NIST finalised FIPS 203 in 2024', verdict: 'verified' as const }]
+const review = (over: Partial<Parameters<typeof decideReview>[0]> = {}) =>
+  decideReview({ report: clean, scores: good, claims: verified, unattributedBenchmarks: [], factCheck: [], ...over })
+
+describe('decideReview', () => {
+  it('passes only when sources, claims, fact check and checklist are all clear', () => {
+    expect(review().status).toBe('PASS')
   })
-  it('holds as draft when research, scores or sources fall short', () => {
-    expect(decidePublication({ researched: false, report: clean, scores: good }).decision).toBe('draft')
-    expect(decidePublication({ researched: true, report: clean, scores: null }).decision).toBe('draft')
-    expect(
-      decidePublication({ researched: true, report: clean, scores: { ...good, accuracy: 2 } }).reasons[0],
-    ).toMatch(/accuracy/)
-    expect(
-      decidePublication({
-        researched: true,
-        report: clean,
-        scores: { ...good, unsupportedClaims: ['a', 'b', 'c'] },
-      }).decision,
-    ).toBe('draft')
-    expect(
-      decidePublication({ researched: true, report: { ...clean, softFailures: ['few sources'] }, scores: good })
-        .decision,
-    ).toBe('draft')
+  it('needs revision when a human must fix or confirm something', () => {
+    expect(review({ scores: null }).status).toBe('NEEDS_REVISION')
+    expect(review({ scores: { ...good, accuracy: 2 } }).reasons[0]).toMatch(/accuracy/)
+    expect(review({ scores: { ...good, unsupportedClaims: ['a', 'b', 'c'] } }).status).toBe('NEEDS_REVISION')
+    expect(review({ report: { ...clean, softFailures: ['few sources'] } }).status).toBe('NEEDS_REVISION')
+    expect(review({ claims: [{ text: 'It costs ₹9,999', verdict: 'not_found' }] }).reasons.join()).toMatch(/not found/)
+    expect(review({ claims: [{ text: 'It has 12GB', verdict: 'unsourced' }] }).status).toBe('NEEDS_REVISION')
+    expect(review({ unattributedBenchmarks: ['3x faster'] }).reasons.join()).toMatch(/benchmark/)
+    expect(review({ factCheck: null }).reasons.join()).toMatch(/fact-check pass unavailable/)
+    expect(review({ factCheck: [{ claim: 'x', verdict: 'overstated', why: 'vendor claim' }] }).status).toBe('NEEDS_REVISION')
   })
-  it('fails on hard failures', () => {
+  it('flags a mostly unreadable source set for manual checking', () => {
+    const claims = [...verified, { text: 'a 10%', verdict: 'unverifiable' as const }, { text: 'b 20%', verdict: 'unverifiable' as const }]
+    expect(review({ claims }).reasons.join()).toMatch(/couldn't be read/)
+  })
+  it('fails on unusable text, fabricated citations, or a claim both the source and the fact check contradict', () => {
+    expect(review({ report: { ...clean, hardFailures: ['refusal'] } }).status).toBe('FAIL')
+    expect(review({ report: { ...clean, uncitedLinks: ['https://fake.example.com'] } }).status).toBe('FAIL')
     expect(
-      decidePublication({ researched: true, report: { ...clean, hardFailures: ['refusal'] }, scores: good })
-        .decision,
-    ).toBe('fail')
+      review({
+        claims: [{ text: 'Sales grew 45% in 2026', verdict: 'not_found' }],
+        factCheck: [{ claim: 'Sales grew 45% in 2026', verdict: 'unsupported', why: 'source says 25%' }],
+      }).status,
+    ).toBe('FAIL')
   })
 })
 

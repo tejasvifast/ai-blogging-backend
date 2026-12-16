@@ -42,7 +42,7 @@ export async function runNow(req: Request, res: Response): Promise<void> {
 /** Manually trigger a maintenance task (publish-scheduled | cleanup-drafts). */
 export async function runMaintenance(req: Request, res: Response): Promise<void> {
   const result = await service.runMaintenanceNow(
-    req.params.task as 'publish-scheduled' | 'cleanup-drafts',
+    req.params.task as 'publish-scheduled' | 'cleanup-drafts' | 'recheck-published',
   )
   sendSuccess(res, result, 202)
 }

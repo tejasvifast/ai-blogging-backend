@@ -7,6 +7,8 @@ export const SCHEDULER_QUEUE = 'scheduler'
 /** Fixed maintenance job names processed by the worker. */
 export const JOB_PUBLISH_SCHEDULED = 'publish-scheduled'
 export const JOB_CLEANUP_DRAFTS = 'cleanup-drafts'
+/** Post-publication accuracy re-check of live articles (TECHSAHI_QUALITY_STANDARDS.md §7). */
+export const JOB_RECHECK_PUBLISHED = 'recheck-published'
 /** One-off: research trending ideas for a topic campaign. */
 export const JOB_CAMPAIGN_RESEARCH = 'campaign-research'
 
@@ -25,7 +27,8 @@ export const schedulerQueue = new Queue(SCHEDULER_QUEUE, {
  * Register the fixed maintenance schedules. Uses BullMQ Job Schedulers, which
  * are idempotent by id — safe to call on every boot.
  *   publish-scheduled → every 5 minutes
- *   cleanup-drafts    → daily at 3 AM
+ *   cleanup-drafts    → daily at 3 AM (reports stale drafts; deletes nothing)
+ *   recheck-published → daily at 4 AM (re-verifies 5 live articles against their sources)
  */
 export async function registerMaintenanceSchedules(): Promise<void> {
   await schedulerQueue.upsertJobScheduler(
@@ -38,5 +41,12 @@ export async function registerMaintenanceSchedules(): Promise<void> {
     { pattern: '0 3 * * *' },
     { name: JOB_CLEANUP_DRAFTS },
   )
-  logger.info('maintenance schedules registered (publish-scheduled: */5m, cleanup-drafts: 3AM)')
+  await schedulerQueue.upsertJobScheduler(
+    JOB_RECHECK_PUBLISHED,
+    { pattern: '0 4 * * *' },
+    { name: JOB_RECHECK_PUBLISHED },
+  )
+  logger.info(
+    'maintenance schedules registered (publish-scheduled: */5m, cleanup-drafts: 3AM, recheck-published: 4AM)',
+  )
 }

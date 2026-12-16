@@ -2,13 +2,18 @@
 import { writeFileSync } from 'node:fs'
 import { prisma } from '../config/database'
 import { checkArticleQuality } from '../modules/ai/quality'
+import { checkBenchmarks, extractClaims, pageCache, summariseClaims, verifyClaims } from '../modules/ai/factcheck'
 
 /**
  * Content side of the quality score (TECHSAHI_QUALITY_STANDARDS.md §4): runs the
  * publishing gate over every live post plus the checks the gate doesn't cover.
  * Read-only.
  *
- *   npm run quality:content [-- --json=out.json]
+ *   npm run quality:content [-- --json=out.json] [--claims] [--drafts]
+ *
+ * --claims also checks every figure-bearing claim against the pages it cites
+ * (ai/factcheck.ts; fetches each source once — takes a few minutes).
+ * --drafts includes DRAFT posts.
  *
  * Exits 1 when any live post fails a hard check or states unsourced figures, so a
  * regression in published content can't go unnoticed.
@@ -21,10 +26,15 @@ const PLACEHOLDER_AUTHORS = /^(site admin|admin|administrator|editor|user|test)$
 
 async function main(): Promise<void> {
   const jsonOut = process.argv.find((a) => a.startsWith('--json='))?.slice(7)
+  const withClaims = process.argv.includes('--claims')
+  const withDrafts = process.argv.includes('--drafts')
   const posts = await prisma.post.findMany({
-    where: { status: 'PUBLISHED', publishedAt: { lte: new Date() } },
+    where: withDrafts
+      ? { OR: [{ status: 'PUBLISHED', publishedAt: { lte: new Date() } }, { status: 'DRAFT' }] }
+      : { status: 'PUBLISHED', publishedAt: { lte: new Date() } },
     select: {
       slug: true,
+      status: true,
       title: true,
       content: true,
       excerpt: true,
@@ -38,7 +48,8 @@ async function main(): Promise<void> {
   })
   const slugs = new Set(posts.map((p) => p.slug))
 
-  const rows = posts.map((p) => {
+  const fetchPage = pageCache()
+  const rows = await Promise.all(posts.map(async (p) => {
     const q = checkArticleQuality(p.content)
     const internalLinks = new Set(
       [...p.content.matchAll(/\]\(\/blog\/([a-z0-9-]+)\/?\)/g)].map((m) => m[1]).filter((s) => s && s !== p.slug),
@@ -55,8 +66,20 @@ async function main(): Promise<void> {
       if (!/research-based|did not test|didn't test|not tested/i.test(p.content)) problems.push('product guide lacks a research-based note')
       if (!/₹/.test(p.content) || !/\bas of\b/i.test(p.content)) problems.push('product guide lacks dated INR prices')
     }
+    let claims: Awaited<ReturnType<typeof verifyClaims>> | undefined
+    const unattributedBenchmarks = checkBenchmarks(p.content)
+    if (withClaims) {
+      claims = await verifyClaims(extractClaims(p.content), fetchPage)
+      if (unattributedBenchmarks.length) problems.push(`${unattributedBenchmarks.length} benchmark claim(s) without attribution`)
+      const notFound = claims.filter((c) => c.verdict === 'not_found').length
+      if (notFound) problems.push(`${notFound} claim(s) with figures not found on the cited page`)
+      const dead = claims.filter((c) => c.verdict === 'dead_link').length
+      if (dead) problems.push(`${dead} claim(s) citing a dead page`)
+    }
     return {
       slug: p.slug,
+      status: p.status,
+      ...(claims ? { claimSummary: summariseClaims(claims, unattributedBenchmarks), claims, unattributedBenchmarks } : {}),
       hardFailures: q.hardFailures,
       unsourcedFigureParagraphs: q.unsupportedFigures.length,
       externalSources: q.externalSources,
@@ -65,7 +88,7 @@ async function main(): Promise<void> {
       productGuide,
       problems,
     }
-  })
+  }))
 
   const titles = new Map<string, string[]>()
   for (const p of posts) {
@@ -92,6 +115,14 @@ async function main(): Promise<void> {
     `${summary.published} published · ${summary.passingGate} pass the gate · ${summary.withTwoPlusSources} with 2+ sources · ` +
       `${summary.withInternalLinks} with internal links · product guides ${summary.productGuidesOk}/${summary.productGuides} OK`,
   )
+  if (withClaims) {
+    for (const r of rows) {
+      const c = r.claimSummary!
+      console.log(
+        `  ${r.slug} [${r.status}]: ${c.total} claims · ${c.verified} verified · ${c.notFound} not found · ${c.unverifiable} unverifiable · ${c.unsourced} unsourced · ${c.deadLinks} dead · ${c.unattributedBenchmarks} unattributed benchmarks`,
+      )
+    }
+  }
   for (const r of rows.filter((r) => r.problems.length || r.brokenInternalLinks.length)) {
     console.log(`  ✗ ${r.slug}: ${[...r.problems, ...r.brokenInternalLinks.map((s) => `broken link /blog/${s}`)].join('; ')}`)
   }

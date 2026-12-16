@@ -23,6 +23,13 @@ Guide for working in this repo. Keep it current when architecture changes.
 - Satisfy the search intent fully.
 - Review the final article before publishing. The pipeline's gate never auto-publishes a failing draft.
 
+**Pre-writing rule (mandatory):**
+- **Research first.** Don't start writing. Research the topic in authoritative sources; verify facts, statistics, technical explanations, dates, prices and specs; prepare a research brief; verify that sources are authentic.
+- **Separate audit.** After writing, run a separate factual audit. Remove any claim that can't be verified, or disclose the uncertainty.
+- **Never publish** an article with fabricated references, unsupported statistics or major factual errors.
+- **Priority:** accuracy and research quality always come before SEO, length and publishing frequency.
+- **After publishing:** follow the post-publication accuracy policy (standards §7). Correct mistakes, keep the record, and keep "Updated" honest.
+
 **Website changes:**
 - Evaluate the impact on the quality baseline.
 - Keep branding and UX consistent and avoid unnecessary dependencies.
@@ -84,16 +91,44 @@ them); services hold logic + Prisma calls. Modules: `auth`, `posts`, `categories
 
 ## Content rules — READ FIRST for any article work
 Every article (AI-generated, hand-written, or fixed by an assistant) must follow
-**`docs/content-rules.md`**: research first, never invent facts/sources/testing/experience, cite sources
-inline + a Sources section, length fits the topic, and pass the quality gate. The pipeline enforces this:
-`ai/research.ts` (web-search fact sheet) → writing only from the sheet → `ai/quality.ts` gate.
-- **Job fails (retries):** refusal/meta text, invented first-person experience, placeholders, or an incomplete
-  article (planned section missing/empty, intro missing, output cut off mid-sentence).
-- **Saved as DRAFT, never auto-published:** research unavailable, <2 external sources, ANY paragraph with a
-  figure (%, $, ₹, £, "Nx faster") and no source link, links the research never found (possible fabricated
-  citations), or a weak editorial checklist. Dead links are unlinked by `verifyLinks` first.
-- Scheduled AI posts are re-checked by `publishScheduled.job.ts` before going live (fail → DRAFT).
-- The editorial report is in `GenerationLog.metadata.editorial`; `tests/unit/pipeline.test.ts` covers the decisions.
+**`docs/content-rules.md`** and **`TECHSAHI_QUALITY_STANDARDS.md` §2/§7**: research first, never invent
+facts/sources/testing/experience, cite sources inline + a Sources section, and pass the review.
+
+**Pipeline** (`ai/ai.service.ts` `generateArticle`):
+1. **Duplicate-topic check:** a duplicate skips generation without retry.
+2. **Research** (`ai/research.ts`, `RESEARCH_AI_MODEL` = Sonnet 5.5, web search + web fetch): a brief,
+   and facts with source, publisher, date and a quote checked against the fetched page, plus benchmark
+   context, disagreements and gaps.
+3. **Insufficient research:** no article is written (`GenerationStoppedError`, logged; the campaign
+   item fails).
+4. **Writing:** done on the writer model, only from the sheet.
+5. **Review** (`ai/review.ts`):
+   - the deterministic gate (`ai/quality.ts`);
+   - the claim-by-claim source check (`ai/factcheck.ts`: figures vs cited page text, never HTTP 200
+     alone);
+   - the benchmark attribution check;
+   - a separate fact-check pass (advisory);
+   - the editorial checklist.
+
+   The result is PASS / NEEDS_REVISION / FAIL (`decideReview`).
+6. **Saving:** the post is saved with `reviewStatus` and an `ArticleReview` row (reasons, claims,
+   research).
+
+**Approval and publishing:**
+- With `REQUIRE_EDITOR_APPROVAL=true` (default), nothing AI-generated goes live without
+  `POST /admin/posts/:id/approve`. Admin UI: Edit post → Editorial review → Approve & publish.
+- Publish and update to PUBLISHED/SCHEDULED require PASS for AI posts. An ADMIN can override with a
+  note, which is recorded.
+- After a human edit, run `POST /admin/posts/:id/review` to re-review.
+- Review status is written with raw SQL (`setReviewStatus`) so reviews never bump `updatedAt`.
+
+**Post-publication:**
+- `recheck-published` (4 AM daily, 5 posts, most-read first) re-checks live posts and flags
+  NEEDS_REVISION. It never unpublishes.
+- `cleanup-drafts` no longer deletes anything; it only reports stale drafts.
+
+**Tests:** `tests/unit/pipeline.test.ts`, `factcheck.test.ts` and `quality.test.ts` cover the
+decisions. `npm run quality:content -- --claims` runs the claim check over every post.
 
 ## Routing — IMPORTANT
 Routers mount at **ROOT, no `/api` prefix** (the frontend hardcodes this).

@@ -1,0 +1,206 @@
+import { env } from '../../config/env'
+import { logger } from '../../config/logger'
+import { extractJson } from '../../utils/json'
+import {
+  checkBenchmarks,
+  extractClaims,
+  pageCache,
+  summariseClaims,
+  verifyClaims,
+  type VerifiedClaim,
+} from './factcheck'
+import { FACTCHECK_SYSTEM, factCheckPrompt } from './prompts/factcheck.prompt'
+import { EDITORIAL_SYSTEM, editorialPrompt } from './prompts/editorial.prompt'
+import { generate } from './providers'
+import type { AIProviderName, GenerateResult } from './providers/types'
+import {
+  checkArticleQuality,
+  decideReview,
+  type EditorialScores,
+  type FactCheckFinding,
+  type QualityReport,
+  type ReviewDecision,
+} from './quality'
+import { formatFactSheet, type ArticleType, type FactSheet, type ResearchFact } from './research'
+
+/**
+ * The editorial review of one article: deterministic gate + claim-by-claim source check +
+ * a separate fact-check pass + the editorial checklist → PASS / NEEDS_REVISION / FAIL.
+ * Used after generation and by the admin "Re-run review" action.
+ */
+export interface ArticleReviewResult {
+  status: ReviewDecision
+  reasons: string[]
+  report: QualityReport
+  claims: VerifiedClaim[]
+  unattributedBenchmarks: string[]
+  factCheck: FactCheckFinding[] | null
+  summary: ReturnType<typeof summariseClaims>
+}
+
+const MAX_FACTCHECK_CLAIMS = 40
+const VERDICTS = new Set(['supported', 'overstated', 'unsupported'])
+
+/** Separate fact-check pass on the research model. Null if unusable (the review then needs a human). */
+async function runFactCheck(
+  topic: string,
+  claims: VerifiedClaim[],
+  sheet: FactSheet | null,
+  onUsage?: (r: GenerateResult) => void,
+): Promise<FactCheckFinding[] | null> {
+  if (!claims.length) return []
+  if (!sheet) return null
+  try {
+    const res = await generate({
+      model: env.RESEARCH_AI_MODEL,
+      system: FACTCHECK_SYSTEM,
+      messages: factCheckPrompt({
+        topic,
+        claims: claims.slice(0, MAX_FACTCHECK_CLAIMS),
+        evidence: sheet.facts
+          .map((f) => `- ${f.claim} — ${f.source}${f.evidence ? `\n  quote: "${f.evidence}"` : ''}`)
+          .join('\n'),
+      }),
+      maxTokens: 8000,
+    })
+    onUsage?.(res)
+    const json = extractJson<{ findings?: unknown[] }>(res.text)
+    return (json.findings ?? [])
+      .filter((f): f is Record<string, unknown> => Boolean(f) && typeof f === 'object')
+      .filter((f) => VERDICTS.has(String(f.verdict)))
+      .map((f) => ({
+        claim: String(f.claim ?? '').slice(0, 300),
+        verdict: f.verdict as FactCheckFinding['verdict'],
+        why: String(f.why ?? '').slice(0, 300),
+      }))
+  } catch (err) {
+    logger.warn('fact-check pass failed', { topic, error: String(err) })
+    return null
+  }
+}
+
+/** Editorial checklist pass (writer-side model). Null if the model's reply is unusable. */
+export async function scoreEditorial(
+  topic: string,
+  article: string,
+  factSheet: string | null,
+  onUsage?: (r: GenerateResult) => void,
+  provider?: AIProviderName,
+): Promise<EditorialScores | null> {
+  try {
+    const res = await generate({
+      ...(provider ? { provider } : {}),
+      system: EDITORIAL_SYSTEM,
+      messages: editorialPrompt({ topic, article, factSheet }),
+      maxTokens: 1200,
+    })
+    onUsage?.(res)
+    const s = extractJson<EditorialScores>(res.text)
+    const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0)
+    const list = (v: unknown) => (Array.isArray(v) ? v.map(String).slice(0, 20) : [])
+    return {
+      originality: num(s.originality),
+      accuracy: num(s.accuracy),
+      searchIntent: num(s.searchIntent),
+      readability: num(s.readability),
+      transparency: num(s.transparency),
+      practicalValue: num(s.practicalValue),
+      unsupportedClaims: list(s.unsupportedClaims),
+      uncertainties: list(s.uncertainties),
+      ...(typeof s.primaryKeyword === 'string' ? { primaryKeyword: s.primaryKeyword } : {}),
+      secondaryKeywords: list(s.secondaryKeywords),
+    }
+  } catch (err) {
+    logger.warn('editorial checklist failed', { topic, error: String(err) })
+    return null
+  }
+}
+
+export async function reviewArticle(args: {
+  topic: string
+  content: string
+  /** Research the article was written from (null for hand-written or re-reviewed posts). */
+  sheet: FactSheet | null
+  /** Page texts already read by the research step (avoids re-fetching, works for bot-blocked sites). */
+  pageTexts?: Map<string, string>
+  scores: EditorialScores | null
+  expectedH2s?: string[]
+  onUsage?: (r: GenerateResult) => void
+  /**
+   * Posts written before research was stored (or by hand): skip the fact-check pass
+   * instead of failing it — their claims are still checked against the cited pages.
+   */
+  allowWithoutResearch?: boolean
+}): Promise<ArticleReviewResult> {
+  const report = checkArticleQuality(args.content, {
+    ...(args.sheet ? { allowedSources: args.sheet.sources.map((s) => s.url) } : {}),
+    ...(args.expectedH2s ? { expectedH2s: args.expectedH2s } : {}),
+  })
+  const unattributedBenchmarks = checkBenchmarks(args.content)
+  const claims = await verifyClaims(extractClaims(args.content), pageCache(args.pageTexts))
+  const factCheck =
+    !args.sheet && args.allowWithoutResearch
+      ? []
+      : await runFactCheck(args.topic, claims, args.sheet, args.onUsage)
+  const { status, reasons } = decideReview({
+    report,
+    scores: args.scores,
+    claims,
+    unattributedBenchmarks,
+    factCheck,
+  })
+  return {
+    status,
+    reasons,
+    report,
+    claims,
+    unattributedBenchmarks,
+    factCheck,
+    summary: summariseClaims(claims, unattributedBenchmarks),
+  }
+}
+
+/** What's stored in ArticleReview.research: the brief, sources and gaps (not the page texts). */
+export function researchRecord(sheet: FactSheet | null, extra: Record<string, unknown> = {}) {
+  if (!sheet) return { available: false, ...extra }
+  return {
+    available: true,
+    articleType: sheet.articleType,
+    brief: sheet.brief ?? null,
+    sources: sheet.sources,
+    facts: sheet.facts.map((f) => ({
+      claim: f.claim,
+      source: f.source,
+      kind: f.kind ?? 'general',
+      ...(f.date ? { date: f.date } : {}),
+      ...(f.evidence ? { evidence: f.evidence } : {}),
+      evidenceVerified: Boolean(f.evidenceVerified),
+      ...(f.benchmark ? { benchmark: f.benchmark } : {}),
+    })),
+    disagreements: sheet.disagreements ?? [],
+    gaps: sheet.gaps ?? [],
+    misconceptions: sheet.misconceptions,
+    uncertainties: sheet.uncertainties,
+    ...extra,
+  }
+}
+
+/** Rebuild the fact sheet from a stored ArticleReview.research record (for re-reviews). */
+export function sheetFromRecord(record: unknown): FactSheet | null {
+  const r = record as Record<string, unknown> | null
+  if (!r || r.available !== true || !Array.isArray(r.facts)) return null
+  const arr = (v: unknown) => (Array.isArray(v) ? (v as string[]) : [])
+  return {
+    articleType: (r.articleType as ArticleType) ?? 'explainer',
+    facts: r.facts as ResearchFact[],
+    sources: (r.sources as FactSheet['sources']) ?? [],
+    misconceptions: arr(r.misconceptions),
+    uncertainties: arr(r.uncertainties),
+    ...(r.brief ? { brief: r.brief as NonNullable<FactSheet['brief']> } : {}),
+    disagreements: arr(r.disagreements),
+    gaps: arr(r.gaps),
+  }
+}
+
+/** Fact sheet text for prompts (re-exported so callers don't import research directly). */
+export { formatFactSheet }

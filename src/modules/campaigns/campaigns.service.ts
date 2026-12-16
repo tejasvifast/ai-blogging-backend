@@ -72,10 +72,14 @@ export async function getCampaign(id: string) {
     items: campaign.items.map((item) => {
       const post = item.postId ? (byId.get(item.postId) ?? null) : null
       // The 5-minute publisher flips the post, not the item — reflect it here.
+      // An editor may also have approved an AWAITING_APPROVAL item since.
+      const pending = item.status === CampaignItemStatus.SCHEDULED || item.status === CampaignItemStatus.AWAITING_APPROVAL
       const status =
-        post?.status === PostStatus.PUBLISHED && item.status === CampaignItemStatus.SCHEDULED
+        pending && post?.status === PostStatus.PUBLISHED
           ? CampaignItemStatus.PUBLISHED
-          : item.status
+          : pending && post?.status === PostStatus.SCHEDULED
+            ? CampaignItemStatus.SCHEDULED
+            : item.status
       return { ...item, status, post }
     }),
   }
@@ -431,7 +435,9 @@ export async function markItemGenerated(itemId: string, postId: string, postStat
       status:
         postStatus === PostStatus.PUBLISHED
           ? CampaignItemStatus.PUBLISHED
-          : CampaignItemStatus.SCHEDULED,
+          : postStatus === PostStatus.SCHEDULED
+            ? CampaignItemStatus.SCHEDULED
+            : CampaignItemStatus.AWAITING_APPROVAL,
     },
   })
   await maybeCompleteCampaign(item.campaignId)

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { PostStatus } from '@prisma/client'
+import { PostStatus, ReviewStatus } from '@prisma/client'
 
 /** Query-string boolean: only literal "true"/"false" (z.coerce.boolean is unsafe). */
 const boolParam = z
@@ -34,7 +34,10 @@ export const createPostSchema = z
   })
   .refine(
     (v) => v.status !== PostStatus.SCHEDULED || (v.scheduledFor && v.scheduledFor > new Date()),
-    { message: 'scheduledFor must be a future date when status is SCHEDULED', path: ['scheduledFor'] },
+    {
+      message: 'scheduledFor must be a future date when status is SCHEDULED',
+      path: ['scheduledFor'],
+    },
   )
 
 // All fields optional for PATCH; re-check the scheduled invariant when present.
@@ -64,7 +67,10 @@ export const updatePostSchema = z
     (v) =>
       v.status !== PostStatus.SCHEDULED ||
       (v.scheduledFor instanceof Date && v.scheduledFor > new Date()),
-    { message: 'scheduledFor must be a future date when status is SCHEDULED', path: ['scheduledFor'] },
+    {
+      message: 'scheduledFor must be a future date when status is SCHEDULED',
+      path: ['scheduledFor'],
+    },
   )
 
 // ── Query params ───────────────────────────────────────────────
@@ -87,6 +93,8 @@ export const listAdminQuerySchema = z.object({
   ...basePagination,
   featured: boolParam.optional(),
   status: z.nativeEnum(PostStatus).optional(),
+  /** Editorial review status, e.g. DRAFT + PASS = "awaiting approval". */
+  review: z.nativeEnum(ReviewStatus).optional(),
   // Admin dashboard/analytics load up to 100 posts at once.
   limit: z.coerce.number().int().min(1).max(100).default(10),
 })
@@ -98,3 +106,8 @@ export type CreatePostInput = z.infer<typeof createPostSchema>
 export type UpdatePostInput = z.infer<typeof updatePostSchema>
 export type ListPublicQuery = z.infer<typeof listPublicQuerySchema>
 export type ListAdminQuery = z.infer<typeof listAdminQuerySchema>
+
+/** Approve / publish body: an ADMIN may override a non-PASS review with a note. */
+export const approveSchema = z
+  .object({ override: z.boolean().optional(), note: z.string().trim().max(1000).optional() })
+  .default({})

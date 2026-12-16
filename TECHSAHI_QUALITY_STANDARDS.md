@@ -25,7 +25,51 @@
 15. Never reduce existing functionality without explicit justification.
 16. Never manipulate the quality score. A worse site must get a worse score.
 
-## 2. Mandatory pre-publication article checklist
+## 2. Research, review and approval (every article)
+
+**Research before writing (non-negotiable).** `ai/research.ts`, run on `RESEARCH_AI_MODEL` (Claude
+Sonnet 5.5):
+1. Search, then fetch and read the key source pages.
+2. Produce a research brief: objective, audience, search intent, original value, and what must not be
+   said.
+3. Build a fact sheet where every fact has its source URL, publisher, date, and a short quote from the
+   page. A quote counts as confirmed only when it really appears in the fetched page.
+4. Record benchmarks only with who measured them, whether independent or vendor, and the environment.
+   Record source disagreements and verification gaps.
+
+**If the research is insufficient, the article is not written.** That means fewer than 3 confirmed
+facts, fewer than 2 independent sites, or an incomplete brief. The reason is logged and the campaign
+item is marked failed. Topics that duplicate an existing article are skipped too.
+
+**Review after writing.** `ai/review.ts` runs:
+- the deterministic gate;
+- the **claim-by-claim source check** (`ai/factcheck.ts`): every figure must appear on the page it
+  cites. An HTTP 200 alone is never proof;
+- the benchmark attribution check;
+- a **separate fact-check pass** (a different role from the writer; advisory only, so it can only
+  lower a verdict);
+- the editorial checklist.
+
+| Status | Meaning |
+|---|---|
+| **PASS** | Research sufficient, claims found on their sources, sources authentic, checklist clear |
+| **NEEDS_REVISION** | Figures not found on their source, unsourced figures, unattributed benchmarks, >20% of sources unreadable, fact-check doubts, or a weak checklist |
+| **FAIL** | Unusable text, possible fabricated citations, or a figure contradicted by both its source and the fact check |
+
+**Publishing:**
+- Only PASS may go live. With `REQUIRE_EDITOR_APPROVAL=true` (the default), even a PASS waits as a
+  DRAFT until an editor clicks **Approve & publish** in admin. A campaign slot is kept as the proposed
+  time.
+- An ADMIN may publish a non-PASS article only with a written override note. The override is kept in
+  the review history (`ArticleReview`).
+- The status of an existing article is never changed without the owner's authorisation.
+
+**Benchmarks:**
+- Never write "Nx faster", "% less latency" or "req/s" without saying who measured it (independent,
+  vendor or academic) and on what hardware, versions and workload, with a link.
+- Without that context, drop the number or describe the result qualitatively.
+
+### Mandatory pre-publication article checklist
 
 **Gate** items are enforced by the pipeline (`ai/quality.ts`, `publishScheduled.job.ts`,
 `npm run quality:content`). **Editor** items are checked by the generator's editorial reviewer (an AI
@@ -53,8 +97,9 @@ or hand-fixed posts.
 | 17 | No filler and no repeated AI paragraphs | Editor (`readability` ≥ 3/5) |
 | 18 | Product guides: research-based note, India config, approximate INR price with date and source, where sold | Prompt + `quality:content` |
 
-**An article that fails a Gate item is never auto-published.** Hard failures fail the job, and
-everything else is saved as a DRAFT. Fix the draft, then publish it once it passes.
+**An article that fails a Gate item is never auto-published.** Hard failures fail the job. Everything
+else is saved as a DRAFT with its review. Fix the draft, click **Re-run review**, and approve it once it
+is PASS.
 
 ## 3. Change process (every code or content change)
 
@@ -171,7 +216,9 @@ everything else is saved as a DRAFT. Fix the draft, then publish it once it pass
 | Content audit: gate on all live posts, sources, internal links, product guides, authors, duplicate titles | `npm run quality:content` (backend) | after content changes and on demand |
 | Lighthouse (performance, accessibility, best practices, SEO), compared with the baseline | `npm run quality:lighthouse` | on demand and before or after UI changes |
 | Responsive layout: no sideways scrolling or overflowing elements at 390px and 768px on 8 key pages (installed Chrome, no dependencies) | `npm run quality:responsive [-- <baseUrl>]` | before and after every UI change |
-| Publishing gate | built into generation and scheduled publishing | every AI article |
+| Claim-by-claim source check over all posts (figures vs cited pages, unattributed benchmarks) | `npm run quality:content -- --claims [--drafts]` (backend) | after content changes and on demand |
+| Editorial review (research gate, claim check, fact-check pass, checklist → PASS / NEEDS_REVISION / FAIL) | built into generation; admin **Re-run review** | every AI article; after every edit |
+| Post-publication re-check (5 live articles a day, most-read first) | `recheck-published` job (4 AM); admin Scheduler → run now | daily |
 
 **Not automated:** pixel-level visual regression testing would need a screenshot-diff suite
 (Playwright), which is heavier than this site needs. `quality:responsive --shots=<dir>` saves
@@ -192,3 +239,29 @@ full-page screenshots, so a person can look over UI changes at 390px and 768px.
 - **Pages:** no empty sections, and no fake ad placeholders. An ad slot renders only when AdSense
   is configured.
 - **Motion:** only subtle hover transitions; no decorative animation.
+
+## 7. Post-publication accuracy policy
+
+Our responsibility doesn't end at publication.
+
+1. **Re-check regularly.** The `recheck-published` job checks 5 live articles a day: those checked
+   longest ago first, ties going to the most-read. It looks for dead references, figures no longer on
+   their cited page, unsourced figures and unattributed benchmarks. Problems set the article to
+   NEEDS_REVISION and put it in the admin "Needs revision" list. Nothing is unpublished or edited
+   automatically.
+2. **Check documentation, statistics, specs and references** during each review. Prioritise
+   high-traffic articles.
+3. **Correct factual mistakes promptly.** A known misleading claim must never stay on a page, and
+   especially not on a monetized one.
+4. **Keep "Updated" honest.** The modified date changes only with a substantive content change.
+   Reviews and re-checks write their status without touching `updatedAt`.
+5. **Keep the record.** Corrections, re-checks and editor decisions are stored in `ArticleReview`:
+   reasons, claim verdicts, sources and notes.
+6. **Serious issues** (a FAIL, misleading or harmful content, or a policy problem) get immediate human
+   review. A FAIL page shows no ads until it is corrected.
+7. **Never fabricate** testing, research or author experience.
+8. **Policy compliance:** every page that shows ads must comply with Google Publisher Policies. Review
+   the AdSense Policy Center regularly, and watch traffic for invalid clicks or bots.
+
+The aim is accuracy and reader trust for the whole life of an article. Occasional corrections are
+normal; repeated misleading content, ignored policy problems or invalid traffic are the real risks.

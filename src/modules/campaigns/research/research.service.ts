@@ -1,6 +1,6 @@
 import type { ResearchMode } from '@prisma/client'
 import { prisma } from '../../../config/database'
-import { toSlug } from '../../../utils/text'
+import { isNearDuplicate } from '../../../utils/text'
 import type { AIProviderName } from '../../ai/providers/types'
 import { researchWithWebSearch } from './webSearch.research'
 import { researchWithGoogleTrends } from './googleTrends.research'
@@ -10,22 +10,7 @@ import { formatAudienceForPrompt, getAudienceInsights } from '../../analytics/au
 /** Extra research rounds to top up when dedupe drops too many ideas. */
 const MAX_ROUNDS = 3
 
-const STOPWORDS = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'for', 'on', 'with', 'is', 'your', 'you', 'how', 'why', 'what'])
-
-function wordSet(title: string): Set<string> {
-  return new Set(toSlug(title).split('-').filter((w) => w && !STOPWORDS.has(w)))
-}
-
-/** Jaccard similarity of significant words — catches light paraphrases. */
-export function isNearDuplicate(a: string, b: string, threshold = 0.75): boolean {
-  if (toSlug(a) === toSlug(b)) return true
-  const wa = wordSet(a)
-  const wb = wordSet(b)
-  if (wa.size === 0 || wb.size === 0) return false
-  let inter = 0
-  for (const w of wa) if (wb.has(w)) inter++
-  return inter / (wa.size + wb.size - inter) >= threshold
-}
+export { isNearDuplicate } from '../../../utils/text'
 
 /** Keep topics that don't duplicate each other or anything in `existing`. */
 export function dedupeTopics(candidates: ResearchedTopic[], existing: string[]): ResearchedTopic[] {

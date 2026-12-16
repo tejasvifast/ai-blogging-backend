@@ -1,4 +1,4 @@
-import { Worker, type Job } from 'bullmq'
+import { UnrecoverableError, Worker, type Job } from 'bullmq'
 import { createBullConnection } from './connection'
 import {
   POST_GENERATION_QUEUE,
@@ -9,15 +9,17 @@ import {
   SCHEDULER_QUEUE,
   JOB_PUBLISH_SCHEDULED,
   JOB_CLEANUP_DRAFTS,
+  JOB_RECHECK_PUBLISHED,
   JOB_CAMPAIGN_RESEARCH,
   registerMaintenanceSchedules,
 } from './scheduler.queue'
 import { logger } from '../config/logger'
 import { connectDatabase, disconnectDatabase } from '../config/database'
 import { connectRedis, disconnectRedis } from '../config/redis'
-import { generateArticle } from '../modules/ai/ai.service'
+import { generateArticle, GenerationStoppedError } from '../modules/ai/ai.service'
 import { runPublishScheduled } from '../modules/scheduler/jobs/publishScheduled.job'
 import { runCleanupDrafts } from '../modules/scheduler/jobs/cleanupDrafts.job'
+import { runRecheckPublished } from '../modules/scheduler/jobs/recheckPublished.job'
 import {
   syncCronJobs,
   recordCronRun,
@@ -71,6 +73,11 @@ async function processGeneratePost(
     ...(job.data.angle ? { angle: job.data.angle } : {}),
     ...(job.data.scheduledFor ? { scheduledFor: new Date(job.data.scheduledFor) } : {}),
     ...(itemId ? { campaignItemId: itemId } : {}),
+  }).catch((err: unknown) => {
+    // A duplicate topic won't change on retry: fail now instead of spending retries.
+    if (err instanceof GenerationStoppedError && !err.retryable)
+      throw new UnrecoverableError(err.message)
+    throw err
   })
 
   // Update CronJob run stats when this generation was cron-triggered.
@@ -89,6 +96,8 @@ async function processScheduler(job: Job): Promise<unknown> {
       return runPublishScheduled()
     case JOB_CLEANUP_DRAFTS:
       return runCleanupDrafts()
+    case JOB_RECHECK_PUBLISHED:
+      return runRecheckPublished()
     case JOB_CAMPAIGN_RESEARCH:
       return runCampaignResearch((job.data as { campaignId: string }).campaignId)
     default:
@@ -127,7 +136,9 @@ async function main(): Promise<void> {
     ) {
       void recordCronRun(job.data.cronJobId, 'FAILED')
     }
-    if (job?.data?.campaignItemId && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+    const finalAttempt =
+      err.name === 'UnrecoverableError' || (job?.attemptsMade ?? 0) >= (job?.opts.attempts ?? 1)
+    if (job?.data?.campaignItemId && finalAttempt) {
       void markItemFailed(job.data.campaignItemId, err.message)
     }
   })

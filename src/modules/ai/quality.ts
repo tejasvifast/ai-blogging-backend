@@ -4,9 +4,9 @@ import type { ResearchSource } from './research'
  * Pre-publication quality gate (docs/content-rules.md §11).
  *
  * Hard failures (refusal text, invented first-person experience, placeholders)
- * mean the draft is unusable: the job fails and BullMQ retries it. Soft failures
- * (missing research, too few sources, unsupported figures, weak editorial
- * scores) mean the article is saved as a DRAFT for review, never published.
+ * mean the draft is unusable: the job fails and BullMQ retries it. Everything else
+ * feeds `decideReview` (PASS / NEEDS_REVISION / FAIL) together with the claim-level
+ * source check (ai/factcheck.ts) and the editorial checklist.
  */
 
 const REFUSAL_PATTERNS = [
@@ -37,7 +37,8 @@ const PLACEHOLDER_PATTERNS = [
 ]
 
 const STORE_HOST = /(^|\.)(amazon\.(com|co\.uk|in)|flipkart\.com)$/i
-const FIGURE = /(\d[\d,.]*\s?%|[$£₹€]\s?\d|\b\d+(\.\d+)?\s?[x×]\s(faster|slower|more|less|cheaper)\b)/i
+const FIGURE =
+  /(\d[\d,.]*\s?%|[$£₹€]\s?\d|\b\d+(\.\d+)?\s?[x×]\s(faster|slower|more|less|cheaper)\b)/i
 const MD_LINK = /\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\)/g
 
 export const MIN_EXTERNAL_SOURCES = 2
@@ -141,10 +142,14 @@ export function checkArticleQuality(markdown: string, opts: QualityOptions = {})
     softFailures.push(`only ${externalSources} external source(s) (need ${MIN_EXTERNAL_SOURCES}+)`)
   }
   if (unsupportedFigures.length > MAX_UNSUPPORTED_FIGURES) {
-    softFailures.push(`${unsupportedFigures.length} paragraphs state figures without a linked source`)
+    softFailures.push(
+      `${unsupportedFigures.length} paragraphs state figures without a linked source`,
+    )
   }
   if (uncitedLinks.length) {
-    softFailures.push(`${uncitedLinks.length} link(s) not found by the research (possible fabricated citations)`)
+    softFailures.push(
+      `${uncitedLinks.length} link(s) not found by the research (possible fabricated citations)`,
+    )
   }
   return { hardFailures, softFailures, externalSources, unsupportedFigures, uncitedLinks }
 }
@@ -160,7 +165,9 @@ export function appendSourcesSection(markdown: string, sources: ResearchSource[]
   const byUrl = new Map(sources.map((s) => [s.url, s]))
   const used = linked.map((u) => byUrl.get(u)).filter((s): s is ResearchSource => Boolean(s))
   if (used.length === 0) return markdown
-  const list = used.map((s) => `- [${s.title.replace(/[[\]]/g, '') || new URL(s.url).hostname}](${s.url})`)
+  const list = used.map(
+    (s) => `- [${s.title.replace(/[[\]]/g, '') || new URL(s.url).hostname}](${s.url})`,
+  )
   return `${markdown.trimEnd()}\n\n## Sources\n\n${list.join('\n')}`
 }
 
@@ -178,36 +185,100 @@ export interface EditorialScores {
   secondaryKeywords?: string[]
 }
 
-export type GateDecision = 'publish' | 'draft' | 'fail'
+export type ReviewDecision = 'PASS' | 'NEEDS_REVISION' | 'FAIL'
 
 /** Lowest acceptable editorial-checklist score (1–5 scale). */
 export const MIN_EDITORIAL_SCORE = 3
 export const MAX_UNSUPPORTED_CLAIMS = 2
+/** Above this share of claims whose sources couldn't be read, a human must check them. */
+export const MAX_UNVERIFIABLE_SHARE = 0.2
 
-/** Combine research, deterministic checks and editorial scores into one decision. */
-export function decidePublication(args: {
-  researched: boolean
+/** One claim as judged by the separate fact-check pass (advisory: it can only lower a verdict). */
+export interface FactCheckFinding {
+  claim: string
+  verdict: 'supported' | 'unsupported' | 'overstated'
+  why: string
+}
+
+/** Minimal claim shape the decision needs (see ai/factcheck.ts). */
+export interface ClaimVerdictLike {
+  text: string
+  verdict: 'verified' | 'not_found' | 'unverifiable' | 'unsourced' | 'dead_link'
+}
+
+/**
+ * Editorial review decision (TECHSAHI_QUALITY_STANDARDS.md §2):
+ *   FAIL            unusable text, fabricated citations, or a figure the fact check and the
+ *                   source page both contradict
+ *   NEEDS_REVISION  anything a human must fix or confirm first
+ *   PASS            research, sources, claims and editorial checklist all clear
+ * Neither NEEDS_REVISION nor FAIL is ever published automatically.
+ */
+export function decideReview(args: {
   report: QualityReport
   scores: EditorialScores | null
-}): { decision: GateDecision; reasons: string[] } {
-  const { researched, report, scores } = args
-  if (report.hardFailures.length) return { decision: 'fail', reasons: report.hardFailures }
+  claims: ClaimVerdictLike[]
+  unattributedBenchmarks: string[]
+  factCheck: FactCheckFinding[] | null
+}): { status: ReviewDecision; reasons: string[] } {
+  const { report, scores, claims, unattributedBenchmarks, factCheck } = args
+  const fail: string[] = [...report.hardFailures]
+  if (report.uncitedLinks.length) {
+    fail.push(
+      `${report.uncitedLinks.length} link(s) not found by the research (possible fabricated citations)`,
+    )
+  }
+  const notFound = claims.filter((c) => c.verdict === 'not_found')
+  const contradicted = (factCheck ?? []).filter(
+    (f) =>
+      f.verdict === 'unsupported' &&
+      notFound.some(
+        (c) => c.text.includes(f.claim.slice(0, 40)) || f.claim.includes(c.text.slice(0, 40)),
+      ),
+  )
+  if (contradicted.length)
+    fail.push(`${contradicted.length} claim(s) contradicted by their source and the fact check`)
+  if (fail.length) return { status: 'FAIL', reasons: fail }
 
-  const reasons = [...report.softFailures]
-  if (!researched) reasons.push('research unavailable — facts not verified')
+  const reasons = report.softFailures.filter((r) => !/possible fabricated citations/.test(r))
+  const count = (v: ClaimVerdictLike['verdict']) => claims.filter((c) => c.verdict === v).length
+  if (notFound.length)
+    reasons.push(`${notFound.length} claim(s) with figures not found on the cited page`)
+  if (count('unsourced')) reasons.push(`${count('unsourced')} claim(s) without a source link`)
+  if (count('dead_link')) reasons.push(`${count('dead_link')} claim(s) citing a dead page`)
+  const unverifiable = count('unverifiable')
+  if (claims.length && unverifiable / claims.length > MAX_UNVERIFIABLE_SHARE) {
+    reasons.push(
+      `${unverifiable} of ${claims.length} claims cite pages that couldn't be read — check them manually`,
+    )
+  }
+  if (unattributedBenchmarks.length) {
+    reasons.push(`${unattributedBenchmarks.length} benchmark claim(s) without who measured them`)
+  }
+  if (factCheck === null) reasons.push('fact-check pass unavailable')
+  else {
+    const weak = factCheck.filter((f) => f.verdict !== 'supported')
+    if (weak.length) reasons.push(`fact check: ${weak.length} claim(s) unsupported or overstated`)
+  }
   if (!scores) reasons.push('editorial checklist unavailable')
   else {
     const low = (
-      ['originality', 'accuracy', 'searchIntent', 'readability', 'transparency', 'practicalValue'] as const
-    ).filter(
-      (k) => !(scores[k] >= MIN_EDITORIAL_SCORE),
-    )
-    if (low.length) reasons.push(`editorial checklist below ${MIN_EDITORIAL_SCORE}/5: ${low.join(', ')}`)
+      [
+        'originality',
+        'accuracy',
+        'searchIntent',
+        'readability',
+        'transparency',
+        'practicalValue',
+      ] as const
+    ).filter((k) => !(scores[k] >= MIN_EDITORIAL_SCORE))
+    if (low.length)
+      reasons.push(`editorial checklist below ${MIN_EDITORIAL_SCORE}/5: ${low.join(', ')}`)
     if (scores.unsupportedClaims.length > MAX_UNSUPPORTED_CLAIMS) {
       reasons.push(`${scores.unsupportedClaims.length} claims not supported by the research`)
     }
   }
-  return { decision: reasons.length ? 'draft' : 'publish', reasons }
+  return { status: reasons.length ? 'NEEDS_REVISION' : 'PASS', reasons }
 }
 
 /** Trim to `max` characters at a word boundary (meta titles/descriptions). */

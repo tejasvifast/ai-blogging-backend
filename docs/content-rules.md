@@ -286,3 +286,23 @@ Every TechSahi article must answer this question:
 If the answer is no, improve the article before creating or publishing it.
 
 Our goal is to build a trusted technology publication, not a website filled with articles created merely to attract search traffic or advertisements.
+
+## Review statuses, benchmarks and corrections (Dec 16, 2026)
+- **Research gate:** no article is written without sufficient research — at least 3 facts whose quotes
+  were found in the fetched source pages, from at least 2 independent sites, plus a research brief.
+  Missing research is logged, not papered over.
+- **Review statuses:**
+  - **PASS:** the only status that can go live, and with editor approval on (the default) only after
+    "Approve & publish".
+  - **NEEDS_REVISION:** something must be fixed or confirmed by a human.
+  - **FAIL:** fabricated or contradicted content. Never published.
+- **Benchmarks:** a performance number needs who measured it (independent, vendor or academic), the
+  hardware, versions and workload when stated, and a link. Otherwise drop the number. Never invent one.
+- **Sources:** primary sources first (official docs, government and regulators, company announcements,
+  papers). Then established publications and independent benchmarks. Blogs and forums are context only.
+  Several sites repeating one press release count as one source.
+- **After publication** (TECHSAHI_QUALITY_STANDARDS.md §7):
+  - re-check regularly and correct promptly;
+  - change "Updated" only for substantive changes;
+  - keep the record in `ArticleReview`;
+  - FAIL pages carry no ads.

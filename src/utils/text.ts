@@ -31,3 +31,20 @@ export function deriveExcerpt(content: string, maxLen = 160): string {
   const lastSpace = cut.lastIndexOf(' ')
   return `${cut.slice(0, lastSpace > 0 ? lastSpace : maxLen).trim()}…`
 }
+
+const STOPWORDS = new Set(['a', 'an', 'the', 'and', 'or', 'of', 'to', 'in', 'for', 'on', 'with', 'is', 'your', 'you', 'how', 'why', 'what'])
+
+function wordSet(title: string): Set<string> {
+  return new Set(toSlug(title).split('-').filter((w) => w && !STOPWORDS.has(w)))
+}
+
+/** Jaccard similarity of significant words — catches light paraphrases. */
+export function isNearDuplicate(a: string, b: string, threshold = 0.75): boolean {
+  if (toSlug(a) === toSlug(b)) return true
+  const wa = wordSet(a)
+  const wb = wordSet(b)
+  if (wa.size === 0 || wb.size === 0) return false
+  let inter = 0
+  for (const w of wa) if (wb.has(w)) inter++
+  return inter / (wa.size + wb.size - inter) >= threshold
+}

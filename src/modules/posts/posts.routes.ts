@@ -10,6 +10,7 @@ import {
   listAdminQuerySchema,
   idParamSchema,
   slugParamSchema,
+  approveSchema,
 } from './posts.validator'
 
 // ── Public router → mounted at /posts ──────────────────────────
@@ -74,12 +75,39 @@ adminPostRouter.patch(
   asyncHandler(controller.update),
 )
 
-/** @route POST /admin/posts/:id/publish — publish immediately */
+/**
+ * @route POST /admin/posts/:id/publish — publish immediately. AI articles need a PASS
+ * review; an ADMIN may send { override: true, note } to publish anyway (recorded).
+ */
 adminPostRouter.post(
   '/:id/publish',
   requireRole('ADMIN', 'EDITOR'),
-  validate({ params: idParamSchema }),
+  validate({ params: idParamSchema, body: approveSchema }),
   asyncHandler(controller.publish),
+)
+
+/** @route POST /admin/posts/:id/approve — Approve & publish (or schedule for its proposed slot) */
+adminPostRouter.post(
+  '/:id/approve',
+  requireRole('ADMIN', 'EDITOR'),
+  validate({ params: idParamSchema, body: approveSchema }),
+  asyncHandler(controller.approve),
+)
+
+/** @route POST /admin/posts/:id/review — re-run the editorial review on the current content */
+adminPostRouter.post(
+  '/:id/review',
+  requireRole('ADMIN', 'EDITOR'),
+  validate({ params: idParamSchema }),
+  asyncHandler(controller.rerunReview),
+)
+
+/** @route GET /admin/posts/:id/reviews — review history, newest first */
+adminPostRouter.get(
+  '/:id/reviews',
+  requireRole('ADMIN', 'EDITOR'),
+  validate({ params: idParamSchema }),
+  asyncHandler(controller.listReviews),
 )
 
 /** @route DELETE /admin/posts/:id — delete a post (ADMIN only) */

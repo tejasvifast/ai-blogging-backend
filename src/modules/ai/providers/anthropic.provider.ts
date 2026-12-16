@@ -8,6 +8,9 @@ import type { AIProvider, GenerateParams, GenerateResult } from './types'
  * DEFAULT_AI_MODEL. Callers pass a bigger model (e.g. claude-sonnet-5) per-call
  * for higher-quality main content.
  */
+/** Models that accept `fallbacks: "default"` (Claude API). */
+const FALLBACK_MODELS = /claude-(sonnet-5-5|opus-5|fable-5-1)/
+
 class AnthropicProvider implements AIProvider {
   readonly name = 'anthropic' as const
   readonly defaultModel = env.DEFAULT_AI_MODEL
@@ -33,19 +36,30 @@ class AnthropicProvider implements AIProvider {
     const model = params.model ?? this.defaultModel
     const maxTokens = params.maxTokens ?? 4096
 
-    const message = await client.messages.create({
+    const request = {
       model,
       max_tokens: maxTokens,
       ...(params.system ? { system: params.system } : {}),
       // API version 2026-10-21 (SDK ≥1.x) rejects `temperature`, so it's
       // deliberately not forwarded; only the OpenAI provider uses it.
       messages: params.messages.map((m) => ({ role: m.role, content: m.content })),
-    })
+    }
+    // Current-generation models: a safety-classifier decline is retried on a fallback
+    // model inside the same call (server-side fallbacks, beta).
+    const message = FALLBACK_MODELS.test(model)
+      ? await client.beta.messages.create({
+          ...request,
+          betas: ['server-side-fallback-2026-07-01'],
+          fallbacks: 'default',
+        })
+      : await client.messages.create(request)
+    if (message.stop_reason === 'refusal') {
+      throw new ServiceUnavailableError(`${model} declined the request (refusal)`)
+    }
 
     // content is a discriminated union — collect only text blocks.
     const text = message.content
-      .filter((b): b is Anthropic.TextBlock => b.type === 'text')
-      .map((b) => b.text)
+      .map((b) => (b.type === 'text' ? b.text : ''))
       .join('')
 
     return {

@@ -1,5 +1,6 @@
 import { PostStatus, type Prisma } from '@prisma/client'
 import { prisma } from '../../config/database'
+import { env } from '../../config/env'
 import { logger } from '../../config/logger'
 import { NotFoundError, ServiceUnavailableError } from '../../utils/errors'
 import { extractJson } from '../../utils/json'
@@ -11,7 +12,7 @@ import {
   keepKnownInternalLinks,
   verifyLinks,
 } from './links'
-import { toSlug, readingTimeMinutes, deriveExcerpt } from '../../utils/text'
+import { toSlug, readingTimeMinutes, deriveExcerpt, isNearDuplicate } from '../../utils/text'
 import { generate } from './providers'
 import type { AIProviderName, GenerateResult } from './providers/types'
 import { estimateCost } from './cost'
@@ -20,16 +21,10 @@ import { OUTLINE_SYSTEM, outlinePrompt, type ArticleOutline } from './prompts/ou
 import { sectionPrompt, introPrompt } from './prompts/article.prompt'
 import { SEO_SYSTEM, seoPrompt, type SeoMetadata } from './prompts/seo.prompt'
 import { faqPrompt } from './prompts/faq.prompt'
-import { EDITORIAL_SYSTEM, editorialPrompt } from './prompts/editorial.prompt'
 import { findCoverImage } from './image.service'
-import { formatFactSheet, researchTopic, type ResearchSource } from './research'
-import {
-  appendSourcesSection,
-  checkArticleQuality,
-  clampAtWord,
-  decidePublication,
-  type EditorialScores,
-} from './quality'
+import { assessResearch, formatFactSheet, researchTopic, type ResearchSource } from './research'
+import { appendSourcesSection, checkArticleQuality, clampAtWord } from './quality'
+import { researchRecord, reviewArticle, scoreEditorial } from './review'
 import { triggerRevalidation, postPaths } from '../revalidation/revalidation.service'
 
 export interface GenerateArticleInput {
@@ -41,13 +36,16 @@ export interface GenerateArticleInput {
   provider?: AIProviderName
   /** Higher-quality model for section content (defaults to the provider default). */
   contentModel?: string
-  /** Publish immediately vs save as draft. */
+  /** Publish immediately vs save as draft (ignored while REQUIRE_EDITOR_APPROVAL is on). */
   autoPublish?: boolean
   /** When triggered by a cron job, links the GenerationLog back to it. */
   cronJobId?: string
   /** Trending angle from campaign research — steers the outline and voice. */
   angle?: string
-  /** Campaign slot: future → SCHEDULED for this time, past → PUBLISHED now. */
+  /**
+   * Campaign slot. With editor approval on, it's stored as the proposed time on the DRAFT
+   * and used when the editor approves; otherwise future → SCHEDULED, past → PUBLISHED.
+   */
   scheduledFor?: Date
   /** Campaign item this post fills (recorded in GenerationLog metadata). */
   campaignItemId?: string
@@ -95,58 +93,58 @@ async function uniqueSlug(base: string): Promise<string> {
 /** Research sources stored on a campaign item (WEB_SEARCH research mode). */
 async function campaignItemSources(itemId?: string): Promise<ResearchSource[]> {
   if (!itemId) return []
-  const item = await prisma.campaignItem.findUnique({ where: { id: itemId }, select: { sources: true } })
+  const item = await prisma.campaignItem.findUnique({
+    where: { id: itemId },
+    select: { sources: true },
+  })
   const raw = Array.isArray(item?.sources) ? item.sources : []
   return raw
     .map((s) => s as { title?: unknown; url?: unknown })
-    .filter((s): s is { title?: string; url: string } => typeof s?.url === 'string' && /^https?:\/\//.test(s.url))
+    .filter(
+      (s): s is { title?: string; url: string } =>
+        typeof s?.url === 'string' && /^https?:\/\//.test(s.url),
+    )
     .map((s) => ({ title: typeof s.title === 'string' ? s.title : s.url, url: s.url }))
 }
 
-/** Editorial checklist pass (cheap model). Null if the model's reply is unusable. */
-async function scoreArticle(
-  input: GenerateArticleInput,
-  article: string,
-  factSheet: string | null,
-  usage: UsageTracker,
-): Promise<EditorialScores | null> {
-  try {
-    const res = usage.record(
-      await generate({
-        provider: input.provider,
-        system: EDITORIAL_SYSTEM,
-        messages: editorialPrompt({ topic: input.topic, article, factSheet }),
-        maxTokens: 1200,
-      }),
-    )
-    const s = extractJson<EditorialScores>(res.text)
-    const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0)
-    const list = (v: unknown) => (Array.isArray(v) ? v.map(String).slice(0, 20) : [])
-    return {
-      originality: num(s.originality),
-      accuracy: num(s.accuracy),
-      searchIntent: num(s.searchIntent),
-      readability: num(s.readability),
-      transparency: num(s.transparency),
-      practicalValue: num(s.practicalValue),
-      unsupportedClaims: list(s.unsupportedClaims),
-      uncertainties: list(s.uncertainties),
-      ...(typeof s.primaryKeyword === 'string' ? { primaryKeyword: s.primaryKeyword } : {}),
-      secondaryKeywords: list(s.secondaryKeywords),
-    }
-  } catch (err) {
-    logger.warn('editorial checklist failed', { topic: input.topic, error: String(err) })
-    return null
+/**
+ * Generation stopped before writing (duplicate topic, insufficient research). Nothing is
+ * saved; the reason goes to GenerationLog and, for campaigns, the item's error.
+ * `retryable: false` tells the worker not to spend more retries on it.
+ */
+export class GenerationStoppedError extends Error {
+  constructor(
+    message: string,
+    readonly stage: 'duplicate_topic' | 'research_insufficient',
+    readonly retryable: boolean,
+    readonly details: Record<string, unknown> = {},
+  ) {
+    super(message)
+    this.name = 'GenerationStoppedError'
   }
 }
 
+/** An existing article (live, scheduled or draft) that already covers this topic. */
+async function findDuplicate(
+  topic: string,
+  angle?: string,
+): Promise<{ slug: string; title: string } | null> {
+  const posts = await prisma.post.findMany({
+    where: { status: { in: [PostStatus.PUBLISHED, PostStatus.SCHEDULED, PostStatus.DRAFT] } },
+    select: { slug: true, title: true },
+  })
+  const candidates = [topic, angle].filter((t): t is string => Boolean(t))
+  return posts.find((p) => candidates.some((c) => isNearDuplicate(c, p.title))) ?? null
+}
+
 /**
- * Full generation pipeline (docs/content-rules.md):
- *   research (web search → fact sheet) → outline → intro + sections (parallel)
- *   → FAQ → SEO → links + sources → quality gate → cover image → save
- * The gate decides: publish as requested, hold as DRAFT (unverified or weak),
- * or fail the job (refusal/invented experience). Usage and cost go to
- * GenerationLog, with the editorial report in its metadata.
+ * Full generation pipeline (docs/content-rules.md, TECHSAHI_QUALITY_STANDARDS.md §2):
+ *   duplicate check → research (search + read sources → brief + fact sheet)
+ *   → STOP if research is insufficient → outline → intro + sections → FAQ
+ *   → links + sources → editorial review (gate + claim-by-claim source check +
+ *   separate fact check + checklist) → SEO → cover → save with its ArticleReview.
+ * Only a PASS can go live, and with REQUIRE_EDITOR_APPROVAL (default) even a PASS waits
+ * as a DRAFT for an editor. Refusal/invented-experience output fails the job (retry).
  */
 export async function generateArticle(input: GenerateArticleInput): Promise<{
   postId: string
@@ -168,7 +166,18 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
   if (!category) throw new NotFoundError('Category not found')
 
   try {
-    // ── Step 0: Research (web search → fact sheet) ───────────
+    // ── Step 0a: Don't write what we already have ────────────
+    const duplicate = await findDuplicate(input.topic, input.angle)
+    if (duplicate) {
+      throw new GenerationStoppedError(
+        `Topic duplicates the existing article "${duplicate.title}" (/blog/${duplicate.slug})`,
+        'duplicate_topic',
+        false,
+        { duplicateOf: duplicate.slug },
+      )
+    }
+
+    // ── Step 0b: Research (search + read sources → brief + fact sheet) ──
     const research = await researchTopic({
       topic: input.topic,
       ...(input.angle ? { angle: input.angle } : {}),
@@ -176,27 +185,33 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     })
     usage.addCost(research.cost)
     const sheet = research.sheet
-    const factSheet = sheet ? formatFactSheet(sheet) : null
-    const system = buildSystemPrompt(
-      [
-        angleNote,
-        factSheet ??
-          'NO RESEARCH IS AVAILABLE for this article. Do not state specific figures, prices, specs, dates, versions or product models; explain concepts and trade-offs generally.',
-      ]
-        .filter(Boolean)
-        .join('\n\n'),
-    )
+    const sufficiency = assessResearch(sheet)
+    if (!sheet || !sufficiency.sufficient) {
+      // Research comes first: never write an article the research can't support.
+      throw new GenerationStoppedError(
+        `Research insufficient — article not written: ${[research.unavailableReason, ...sufficiency.reasons].filter(Boolean).join('; ')}`,
+        'research_insufficient',
+        true,
+        {
+          research: researchRecord(sheet, {
+            searches: research.searches,
+            fetches: research.fetches,
+          }),
+        },
+      )
+    }
+    const factSheet = formatFactSheet(sheet)
+    const system = buildSystemPrompt([angleNote, factSheet].filter(Boolean).join('\n\n'))
 
     // ── Step 1: Outline (cheap model) ────────────────────────
     const outlineRes = usage.record(
       await generate({
         provider: input.provider,
         system: `${OUTLINE_SYSTEM}\n\n${dateContext()}`,
-        messages: outlinePrompt(
-          input.topic,
-          input.angle,
-          sheet && factSheet ? { articleType: sheet.articleType, factSheet } : undefined,
-        ),
+        messages: outlinePrompt(input.topic, input.angle, {
+          articleType: sheet.articleType,
+          factSheet,
+        }),
         maxTokens: 1500,
       }),
     )
@@ -235,7 +250,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
             section,
             allH2s,
             related,
-            ...(sheet ? { articleType: sheet.articleType } : {}),
+            articleType: sheet.articleType,
           }),
           maxTokens: 700,
           temperature: 0.85,
@@ -262,11 +277,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     }
 
     // ── Assemble body ────────────────────────────────────────
-    const body = [
-      introRes.text.trim(),
-      ...sectionResults.map((r) => r.text.trim()),
-      faqMarkdown,
-    ]
+    const body = [introRes.text.trim(), ...sectionResults.map((r) => r.text.trim()), faqMarkdown]
       .filter(Boolean)
       .join('\n\n')
 
@@ -277,7 +288,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           expandBuyLinks(body, detectMarket(input.topic, input.angle, outline.h1)),
           related.map((r) => r.slug),
         ),
-        sheet?.sources ?? [],
+        sheet.sources,
       ),
     )
     const disclosure = affiliateDisclosure(linked)
@@ -285,20 +296,35 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     // Sanitize in case the model emitted inline HTML.
     const content = sanitizeHtml(disclosure ? `${linked}\n\n${disclosure}` : linked)
 
-    // ── Quality gate (deterministic checks + editorial checklist) ──
-    const report = checkArticleQuality(content, {
-      // Only URLs the research actually found count as real citations.
-      allowedSources: (sheet?.sources ?? []).map((s) => s.url),
-      expectedH2s: allH2s,
-    })
-    if (report.hardFailures.length) {
+    // ── Editorial review ────────────────────────────────────
+    const hard = checkArticleQuality(content, { expectedH2s: allH2s }).hardFailures
+    if (hard.length) {
       // Unusable draft (refusal text, invented experience…): fail so the job retries.
-      throw new ServiceUnavailableError(`Quality gate rejected the article: ${report.hardFailures.join('; ')}`)
+      throw new ServiceUnavailableError(`Quality gate rejected the article: ${hard.join('; ')}`)
     }
-    const scores = await scoreArticle(input, content, factSheet, usage)
-    const gate = decidePublication({ researched: Boolean(sheet), report, scores })
-    if (gate.decision === 'draft') {
-      logger.warn('article held as draft by quality gate', { topic: input.topic, reasons: gate.reasons })
+    const scores = await scoreEditorial(
+      input.topic,
+      content,
+      factSheet,
+      (r) => usage.record(r),
+      input.provider,
+    )
+    const review = await reviewArticle({
+      topic: input.topic,
+      content,
+      sheet,
+      pageTexts: research.pageTexts,
+      scores,
+      expectedH2s: allH2s,
+      onUsage: (r) => usage.record(r),
+    })
+    const report = review.report
+    if (review.status !== 'PASS') {
+      logger.warn('article held as draft by editorial review', {
+        topic: input.topic,
+        status: review.status,
+        reasons: review.reasons,
+      })
     }
 
     // ── Step 4: SEO metadata ─────────────────────────────────
@@ -337,12 +363,19 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
 
     // ── Step 6: Persist ──────────────────────────────────────
     const slug = await uniqueSlug(outline.h1)
-    // Never publish (now or on a schedule) unless the gate passed.
-    const passed = gate.decision === 'publish'
-    const scheduledFor =
-      passed && input.scheduledFor && input.scheduledFor.getTime() > Date.now() ? input.scheduledFor : null
-    const scheduled = scheduledFor !== null
-    const publish = passed && !scheduled && (input.autoPublish === true || Boolean(input.scheduledFor))
+    // Never publish (now or on a schedule) unless the review passed; with editor approval
+    // on, even a PASS waits as a DRAFT and keeps the campaign slot as its proposed time.
+    const passed = review.status === 'PASS'
+    const awaitingEditor = env.REQUIRE_EDITOR_APPROVAL
+    const futureSlot =
+      input.scheduledFor && input.scheduledFor.getTime() > Date.now() ? input.scheduledFor : null
+    const scheduled = passed && !awaitingEditor && futureSlot !== null
+    const scheduledFor = scheduled || (awaitingEditor && passed) ? futureSlot : null
+    const publish =
+      passed &&
+      !awaitingEditor &&
+      !scheduled &&
+      (input.autoPublish === true || Boolean(input.scheduledFor))
     const metaTitle = clampAtWord(seo.metaTitle || outline.h1, 60)
     const metaDescription = clampAtWord(seo.metaDescription || deriveExcerpt(content, 160), 160)
     const primaryModel = contentModel ?? outlineRes.model
@@ -371,11 +404,33 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         readingTime: readingTimeMinutes(content),
         publishedAt: publish ? new Date() : null,
         scheduledFor,
+        reviewStatus: review.status,
+        reviews: {
+          create: {
+            status: review.status,
+            decidedBy: 'gate',
+            reasons: review.reasons,
+            claims: {
+              summary: review.summary,
+              claims: review.claims.map((c) => ({
+                text: c.text,
+                figures: c.figures,
+                urls: c.urls,
+                verdict: c.verdict,
+                missing: c.missing,
+              })),
+              unattributedBenchmarks: review.unattributedBenchmarks,
+              factCheck: review.factCheck,
+            } as unknown as Prisma.InputJsonValue,
+            research: researchRecord(sheet, {
+              searches: research.searches,
+              fetches: research.fetches,
+            }) as unknown as Prisma.InputJsonValue,
+          },
+        },
         author: { connect: { id: input.authorId } },
         category: { connect: { id: input.categoryId } },
-        ...(input.tagIds?.length
-          ? { tags: { connect: input.tagIds.map((id) => ({ id })) } }
-          : {}),
+        ...(input.tagIds?.length ? { tags: { connect: input.tagIds.map((id) => ({ id })) } } : {}),
       },
       select: { id: true, slug: true, status: true },
     })
@@ -401,18 +456,24 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           ...(input.angle ? { angle: input.angle } : {}),
           // Editorial report (docs/content-rules.md §12) for review in the admin/logs.
           editorial: {
-            decision: gate.decision,
-            reasons: gate.reasons,
-            articleType: sheet?.articleType ?? null,
-            research: sheet
-              ? { facts: sheet.facts.length, searches: research.searches }
-              : { unavailable: research.unavailableReason ?? 'unknown' },
+            decision: review.status,
+            reasons: review.reasons,
+            awaitingEditor: awaitingEditor && passed,
+            articleType: sheet.articleType,
+            research: {
+              facts: sheet.facts.length,
+              confirmedFacts: sheet.facts.filter((f) => f.evidenceVerified).length,
+              searches: research.searches,
+              fetches: research.fetches,
+              model: research.model,
+            },
+            claims: { ...review.summary },
             seoTitle: metaTitle,
             metaDescription,
             slug,
             primaryKeyword: scores?.primaryKeyword ?? null,
             secondaryKeywords: scores?.secondaryKeywords ?? seo.keywords ?? [],
-            sources: (sheet?.sources ?? [])
+            sources: sheet.sources
               .filter((s) => content.includes(s.url))
               .map((s) => ({ title: s.title, url: s.url })),
             internalLinks: [...content.matchAll(/\]\((\/blog\/[a-z0-9-]+)\)/g)].map((m) => m[1]!),
@@ -430,7 +491,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
             unsupportedFigures: report.unsupportedFigures,
             uncitedLinks: report.uncitedLinks,
             externalSources: report.externalSources,
-            uncertainties: [...(sheet?.uncertainties ?? []), ...(scores?.uncertainties ?? [])].slice(0, 20),
+            uncertainties: [...sheet.uncertainties, ...(scores?.uncertainties ?? [])].slice(0, 20),
           },
           ...(input.campaignItemId ? { campaignItemId: input.campaignItemId } : {}),
         } satisfies Prisma.InputJsonValue,
@@ -453,7 +514,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
       .create({
         data: {
           cronJobId: input.cronJobId ?? null,
-          status: 'FAILED',
+          status: err instanceof GenerationStoppedError ? err.stage.toUpperCase() : 'FAILED',
           provider: input.provider ?? 'anthropic',
           model: input.contentModel ?? 'unknown',
           promptTokens: usage.promptTokens,
@@ -465,6 +526,9 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           metadata: {
             topic: input.topic,
             ...(input.campaignItemId ? { campaignItemId: input.campaignItemId } : {}),
+            ...(err instanceof GenerationStoppedError
+              ? (err.details as Prisma.InputJsonObject)
+              : {}),
           } satisfies Prisma.InputJsonValue,
         },
       })

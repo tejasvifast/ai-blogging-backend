@@ -1,7 +1,8 @@
 /**
- * End-to-end check of the publishing workflow (docs/content-rules.md): runs
- * generateArticle with scripted model replies and asserts what the quality
- * gate does — publish, hold as DRAFT, or fail the job.
+ * End-to-end check of the publishing workflow (docs/content-rules.md,
+ * TECHSAHI_QUALITY_STANDARDS.md §2): runs generateArticle with scripted model replies and
+ * source pages, and asserts the review (PASS / NEEDS_REVISION / FAIL), what is saved, and
+ * that nothing goes live without an editor while REQUIRE_EDITOR_APPROVAL is on.
  */
 jest.mock('../../src/config/database', () => ({
   prisma: {
@@ -10,10 +11,11 @@ jest.mock('../../src/config/database', () => ({
     post: {
       findMany: jest.fn(async () => []),
       findUnique: jest.fn(async () => null),
-      create: jest.fn(async ({ data }: { data: { slug: string; status: string } }) => ({
+      create: jest.fn(async ({ data }: { data: { slug: string; status: string; reviewStatus: string } }) => ({
         id: 'post1',
         slug: data.slug,
         status: data.status,
+        reviewStatus: data.reviewStatus,
       })),
     },
     generationLog: { create: jest.fn(async () => ({})) },
@@ -43,10 +45,17 @@ const NIST = 'https://www.nist.gov/news-events/news/2024/08/fips'
 const NCSC = 'https://www.ncsc.gov.uk/guidance/pqc-migration-timelines'
 const sheet: FactSheet = {
   articleType: 'explainer',
+  brief: {
+    objective: 'Explain what changed in post-quantum cryptography',
+    audience: 'engineering teams',
+    searchIntent: 'what to do about post-quantum crypto now',
+    originalValue: 'a migration checklist',
+    mustAvoid: [],
+  },
   facts: [
-    { claim: 'NIST finalised FIPS 203, 204 and 205 in August 2024.', source: NIST },
-    { claim: 'The NCSC sets migration milestones for 2028, 2031 and 2035.', source: NCSC },
-    { claim: 'ML-KEM is the main standard for key establishment.', source: NIST },
+    { claim: 'NIST finalised FIPS 203, 204 and 205 in August 2024.', source: NIST, evidenceVerified: true },
+    { claim: 'The NCSC sets migration milestones for 2028, 2031 and 2035.', source: NCSC, evidenceVerified: true },
+    { claim: 'ML-KEM is the main standard for key establishment.', source: NIST, evidenceVerified: true },
   ],
   sources: [
     { title: 'NIST FIPS', url: NIST },
@@ -60,7 +69,18 @@ const filler = 'It explains what changes for engineering teams, which systems to
 const okSection = (h2: string) =>
   `## ${h2}\n\nNIST finalised its first post-quantum standards in August 2024 ([NIST](${NIST})), and the UK's NCSC has published migration milestones ([NCSC](${NCSC})). ${filler} ${filler}`
 
-type Script = { intro?: string; section?: (h2: string) => string; scores?: Record<string, unknown> }
+/** Source pages as the research step read them (the review checks claims against these). */
+const pages = new Map([
+  [NIST, `NIST released FIPS 203, 204 and 205 in August 2024. Adoption reached 30% of agencies. ${'context '.repeat(80)}`],
+  [NCSC, `NCSC milestones: 2028, 2031 and 2035. ${'context '.repeat(80)}`],
+])
+
+type Script = {
+  intro?: string
+  section?: (h2: string) => string
+  scores?: Record<string, unknown>
+  factCheck?: Array<{ claim: string; verdict: string; why: string }>
+}
 const usage = { promptTokens: 1, completionTokens: 1, totalTokens: 2 }
 const goodScores = {
   originality: 4,
@@ -81,6 +101,7 @@ function scriptModel(s: Script = {}) {
     if (system.includes('SEO content strategist'))
       return reply(JSON.stringify({ h1: 'Post-Quantum Crypto Explained', sections: [{ h2: 'What changed', h3s: [] }, { h2: 'What to do next', h3s: [] }], faqs: [] }))
     if (system.includes('strict technology editor')) return reply(JSON.stringify(s.scores ?? goodScores))
+    if (system.includes('independent fact checker')) return reply(JSON.stringify({ findings: s.factCheck ?? [] }))
     if (system.includes('SEO specialist'))
       return reply(JSON.stringify({ metaTitle: 'Post-Quantum Crypto Explained', metaDescription: 'What changed and what to do next.', keywords: ['pqc'], excerpt: 'What changed.' }))
     const h2 = prompt.match(/^## (.+)$/m)?.[1]
@@ -93,16 +114,60 @@ const run = () =>
   generateArticle({ topic: 'post-quantum cryptography', categoryId: 'cat1', authorId: 'u1', autoPublish: true })
 const created = () => (prisma.post.create as jest.Mock).mock.calls.at(-1)?.[0]?.data
 
+const researched = { sheet, pageTexts: pages, cost: 0, searches: 3, fetches: 2, model: 'test-model' }
+
 beforeEach(() => {
   jest.clearAllMocks()
-  ;(researchTopic as jest.Mock).mockResolvedValue({ sheet, cost: 0, searches: 3, model: 'test-model' })
+  ;(researchTopic as jest.Mock).mockResolvedValue(researched)
 })
 
 describe('publishing workflow', () => {
-  it('publishes a researched, sourced, complete article', async () => {
+  it('a researched, sourced, verified article PASSES but waits for the editor (not published)', async () => {
     scriptModel()
-    await expect(run()).resolves.toMatchObject({ status: 'PUBLISHED' })
+    await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
+    expect(created().reviewStatus).toBe('PASS')
+    expect(created().reviews.create).toMatchObject({ status: 'PASS', decidedBy: 'gate' })
+    expect(created().publishedAt).toBeNull()
     expect(created().content).toContain('## Sources')
+  })
+
+  it('stops before writing when the topic duplicates an existing article', async () => {
+    ;(prisma.post.findMany as jest.Mock).mockResolvedValueOnce([{ slug: 'pqc', title: 'Post-quantum cryptography' }])
+    scriptModel()
+    await expect(run()).rejects.toThrow(/duplicates the existing article/)
+    expect(researchTopic).not.toHaveBeenCalled()
+    expect(prisma.post.create).not.toHaveBeenCalled()
+  })
+
+  it('stops before writing when research is insufficient — nothing is saved', async () => {
+    const thin = { ...sheet, facts: sheet.facts.map((f) => ({ ...f, evidenceVerified: false })) }
+    ;(researchTopic as jest.Mock).mockResolvedValue({ ...researched, sheet: thin })
+    scriptModel()
+    await expect(run()).rejects.toThrow(/Research insufficient/)
+    expect(generate).not.toHaveBeenCalled()
+    expect(prisma.post.create).not.toHaveBeenCalled()
+  })
+
+  it('a figure the cited source page does not contain → NEEDS_REVISION', async () => {
+    scriptModel({ section: (h2) => `${okSection(h2)}\n\nAbout 64% of agencies have migrated ([NIST](${NIST})).` })
+    await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
+    expect(created().reviewStatus).toBe('NEEDS_REVISION')
+  })
+
+  it('a figure contradicted by both its source and the fact check → FAIL', async () => {
+    scriptModel({
+      section: (h2) => `${okSection(h2)}\n\nAbout 64% of agencies have migrated ([NIST](${NIST})).`,
+      factCheck: [{ claim: 'About 64% of agencies have migrated', verdict: 'unsupported', why: 'NIST says 30%' }],
+    })
+    await run()
+    expect(created().reviewStatus).toBe('FAIL')
+    expect(created().status).toBe('DRAFT')
+  })
+
+  it('an unattributed benchmark → NEEDS_REVISION', async () => {
+    scriptModel({ section: (h2) => `${okSection(h2)}\n\nML-KEM is 3x faster than RSA ([NIST](${NIST})).` })
+    await run()
+    expect(created().reviewStatus).toBe('NEEDS_REVISION')
   })
 
   it('fails the job on refusal text — nothing is saved', async () => {
@@ -117,26 +182,23 @@ describe('publishing workflow', () => {
     expect(prisma.post.create).not.toHaveBeenCalled()
   })
 
-  it('holds an article with an unsupported statistic as DRAFT', async () => {
+  it('an unsourced statistic → NEEDS_REVISION, never published', async () => {
     scriptModel({ section: (h2) => `${okSection(h2)}\n\nAbout 64% of companies have started migrating.` })
     await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
+    expect(created().reviewStatus).toBe('NEEDS_REVISION')
     expect(created().publishedAt).toBeNull()
   })
 
-  it('holds an article citing a source the research never found (fabricated citation) as DRAFT', async () => {
+  it('a citation the research never found (possible fabrication) → FAIL', async () => {
     scriptModel({ section: (h2) => `${okSection(h2)} See also [this report](https://fake-research.example.com/pqc).` })
     await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
+    expect(created().reviewStatus).toBe('FAIL')
   })
 
-  it('holds an article as DRAFT when research is unavailable', async () => {
-    ;(researchTopic as jest.Mock).mockResolvedValue({ sheet: null, unavailableReason: 'no key', cost: 0, searches: 0, model: 'm' })
-    scriptModel()
-    await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
-  })
-
-  it('holds an article as DRAFT when the editorial checklist finds unsupported claims', async () => {
+  it('a weak editorial checklist → NEEDS_REVISION', async () => {
     scriptModel({ scores: { ...goodScores, accuracy: 2, unsupportedClaims: ['a', 'b', 'c'] } })
     await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
+    expect(created().reviewStatus).toBe('NEEDS_REVISION')
   })
 })
 

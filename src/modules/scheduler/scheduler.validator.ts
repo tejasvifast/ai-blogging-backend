@@ -37,7 +37,7 @@ export const updateCronJobSchema = z.object({
 export const cronIdParamSchema = z.object({ id: cuid })
 
 export const maintenanceParamSchema = z.object({
-  task: z.enum(['publish-scheduled', 'cleanup-drafts']),
+  task: z.enum(['publish-scheduled', 'cleanup-drafts', 'recheck-published']),
 })
 
 export type CronConfigInput = z.infer<typeof cronConfigInputSchema>

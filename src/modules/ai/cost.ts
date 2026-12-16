@@ -15,10 +15,37 @@ interface Price {
 
 const PRICING: Array<{ prefix: string; provider: AIProviderName; price: Price }> = [
   // Anthropic
-  { prefix: 'claude-haiku-4-5', provider: 'anthropic', price: { inputPer1M: 1.0, outputPer1M: 5.0 } },
-  { prefix: 'claude-sonnet-5', provider: 'anthropic', price: { inputPer1M: 3.0, outputPer1M: 15.0 } },
-  { prefix: 'claude-sonnet-4-6', provider: 'anthropic', price: { inputPer1M: 3.0, outputPer1M: 15.0 } },
-  { prefix: 'claude-opus-4-8', provider: 'anthropic', price: { inputPer1M: 5.0, outputPer1M: 25.0 } },
+  {
+    prefix: 'claude-haiku-4-5',
+    provider: 'anthropic',
+    price: { inputPer1M: 1.0, outputPer1M: 5.0 },
+  },
+  // Longer prefixes first: 'claude-sonnet-5' would otherwise also match 'claude-sonnet-5-5'.
+  {
+    prefix: 'claude-sonnet-5-5',
+    provider: 'anthropic',
+    price: { inputPer1M: 2.0, outputPer1M: 10.0 },
+  },
+  {
+    prefix: 'claude-opus-5-5',
+    provider: 'anthropic',
+    price: { inputPer1M: 4.0, outputPer1M: 20.0 },
+  },
+  {
+    prefix: 'claude-sonnet-5',
+    provider: 'anthropic',
+    price: { inputPer1M: 2.0, outputPer1M: 10.0 },
+  },
+  {
+    prefix: 'claude-sonnet-4-6',
+    provider: 'anthropic',
+    price: { inputPer1M: 3.0, outputPer1M: 15.0 },
+  },
+  {
+    prefix: 'claude-opus-4-8',
+    provider: 'anthropic',
+    price: { inputPer1M: 5.0, outputPer1M: 25.0 },
+  },
   // OpenAI
   { prefix: 'gpt-4o-mini', provider: 'openai', price: { inputPer1M: 0.15, outputPer1M: 0.6 } },
   { prefix: 'gpt-4o', provider: 'openai', price: { inputPer1M: 2.5, outputPer1M: 10.0 } },

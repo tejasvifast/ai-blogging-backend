@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { Prisma, PostStatus } from '@prisma/client'
 import { prisma } from '../../config/database'
+import { assertPublishable, type Actor } from './review.service'
 import { logger } from '../../config/logger'
 import { redis } from '../../config/redis'
 import { NotFoundError } from '../../utils/errors'
@@ -151,10 +152,11 @@ export async function recordView(slug: string, ip: string): Promise<{ views: num
 // ── Admin reads ────────────────────────────────────────────────
 
 export async function listAdmin(query: ListAdminQuery): Promise<PostList> {
-  const { page, limit, search, category, tag, featured, status, sort } = query
+  const { page, limit, search, category, tag, featured, status, sort, review } = query
 
   const where: Prisma.PostWhereInput = {
     ...(status ? { status } : {}),
+    ...(review ? { reviewStatus: review } : {}),
     ...(featured !== undefined ? { isFeatured: featured } : {}),
     ...(category ? { category: { slug: category } } : {}),
     ...(tag ? { tags: { some: { slug: tag } } } : {}),
@@ -165,7 +167,8 @@ export async function listAdmin(query: ListAdminQuery): Promise<PostList> {
     prisma.post.findMany({
       where,
       include: postInclude,
-      orderBy: sort === 'popular' ? { views: 'desc' } : { createdAt: sort === 'oldest' ? 'asc' : 'desc' },
+      orderBy:
+        sort === 'popular' ? { views: 'desc' } : { createdAt: sort === 'oldest' ? 'asc' : 'desc' },
       skip: (page - 1) * limit,
       take: limit,
     }),
@@ -237,12 +240,29 @@ export async function createPost(
   return post
 }
 
-export async function updatePost(id: string, input: UpdatePostInput): Promise<PostWithRelations> {
+export async function updatePost(
+  id: string,
+  input: UpdatePostInput,
+  actor: Actor,
+): Promise<PostWithRelations> {
   const existing = await prisma.post.findUnique({
     where: { id },
-    select: { id: true, title: true, slug: true, status: true, publishedAt: true },
+    select: {
+      id: true,
+      title: true,
+      slug: true,
+      status: true,
+      publishedAt: true,
+      isAIGenerated: true,
+      reviewStatus: true,
+    },
   })
   if (!existing) throw new NotFoundError('Post not found')
+  // Going live (now or scheduled) goes through the same review gate as "Approve & publish".
+  const goingLive =
+    (input.status === PostStatus.PUBLISHED || input.status === PostStatus.SCHEDULED) &&
+    input.status !== existing.status
+  if (goingLive) assertPublishable(existing, actor)
 
   const data: Prisma.PostUpdateInput = {}
 
@@ -303,9 +323,17 @@ export async function deletePost(id: string): Promise<void> {
   }
 }
 
-export async function publishPost(id: string): Promise<PostWithRelations> {
-  const existing = await prisma.post.findUnique({ where: { id }, select: { id: true } })
+export async function publishPost(
+  id: string,
+  actor: Actor,
+  override?: { note?: string },
+): Promise<PostWithRelations> {
+  const existing = await prisma.post.findUnique({
+    where: { id },
+    select: { id: true, isAIGenerated: true, reviewStatus: true },
+  })
   if (!existing) throw new NotFoundError('Post not found')
+  assertPublishable(existing, actor, override)
   const post = await prisma.post.update({
     where: { id },
     data: { status: PostStatus.PUBLISHED, publishedAt: new Date(), scheduledFor: null },
