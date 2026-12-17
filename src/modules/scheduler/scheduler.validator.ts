@@ -9,7 +9,7 @@ export const cronConfigInputSchema = z
     topics: z.array(z.string().min(5).max(200)).min(1).max(50).optional(),
     categoryId: cuid,
     tagIds: z.array(cuid).max(20).optional(),
-    provider: z.enum(['anthropic', 'openai']).optional(),
+    provider: z.enum(['anthropic', 'openai', 'local']).optional(),
     contentModel: z.string().min(1).max(60).optional(),
     autoPublish: z.boolean().default(false),
   })
@@ -37,7 +37,7 @@ export const updateCronJobSchema = z.object({
 export const cronIdParamSchema = z.object({ id: cuid })
 
 export const maintenanceParamSchema = z.object({
-  task: z.enum(['publish-scheduled', 'cleanup-drafts', 'recheck-published']),
+  task: z.enum(['publish-scheduled', 'cleanup-drafts', 'recheck-published', 'daily-local-article']),
 })
 
 export type CronConfigInput = z.infer<typeof cronConfigInputSchema>

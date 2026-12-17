@@ -52,7 +52,19 @@ const envSchema = z
     // ── AI providers ───────────────────────────────────────
     ANTHROPIC_API_KEY: z.string().optional().default(''),
     OPENAI_API_KEY: z.string().optional().default(''),
-    DEFAULT_AI_PROVIDER: z.enum(['anthropic', 'openai']).default('anthropic'),
+    DEFAULT_AI_PROVIDER: z.enum(['anthropic', 'openai', 'local']).default('anthropic'),
+    // Local open-weight model via Ollama on this server (₹0 per article). Bound to localhost.
+    LOCAL_AI_URL: z.string().default('http://127.0.0.1:11434'),
+    LOCAL_AI_MODEL: z.string().default('qwen3.5:9b'),
+    // Optional smaller model for extraction / the separate fact-check pass.
+    LOCAL_AI_HELPER_MODEL: z.string().optional().default(''),
+    LOCAL_AI_CTX: z.coerce.number().int().min(2048).max(65536).default(8192),
+    // Daily ₹0 article at 01:30 IST with the local model (jobs/dailyLocalArticle.job.ts).
+    DAILY_LOCAL_ARTICLE: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
+    LOCAL_AI_TIMEOUT_MS: z.coerce.number().int().min(60_000).default(30 * 60_000),
     DEFAULT_AI_MODEL: z.string().default('claude-haiku-4-5-20251001'),
     // Research (web search + reading sources) and the fact-check pass. Haiku keeps the API
     // bill low; set claude-sonnet-5-5 for more thorough (pricier) research.

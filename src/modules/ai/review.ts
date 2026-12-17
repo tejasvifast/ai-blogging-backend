@@ -51,8 +51,12 @@ async function runFactCheck(
   if (!claims.length) return []
   if (!sheet) return null
   try {
+    // A separate call with its own role; on the local setup the helper model if one is set.
+    const local = env.DEFAULT_AI_PROVIDER === 'local'
     const res = await generate({
-      model: env.RESEARCH_AI_MODEL,
+      ...(local
+        ? { provider: 'local' as const, model: env.LOCAL_AI_HELPER_MODEL || env.LOCAL_AI_MODEL }
+        : { model: env.RESEARCH_AI_MODEL }),
       system: FACTCHECK_SYSTEM,
       messages: factCheckPrompt({
         topic,

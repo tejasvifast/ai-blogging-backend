@@ -27,8 +27,9 @@
 
 ## 2. Research, review and approval (every article)
 
-**Research before writing (non-negotiable).** `ai/research.ts`, run on `RESEARCH_AI_MODEL` (default
-Claude Haiku 4.5 to keep API costs low; at most 3 searches and 3 page reads):
+**Research before writing (non-negotiable).** Production uses the free local model (Qwen3.5 on the VM,
+`ai/research.local.ts`): sources come from official feeds, the pages are downloaded, and each fact's quote must
+appear in that text. With a paid provider, `ai/research.ts` (`RESEARCH_AI_MODEL`, at most 3 searches and 3 page reads):
 1. Search, then fetch and read the key source pages.
 2. Produce a research brief: objective, audience, search intent, original value, and what must not be
    said.

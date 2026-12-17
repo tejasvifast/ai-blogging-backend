@@ -46,6 +46,11 @@ const PRICING: Array<{ prefix: string; provider: AIProviderName; price: Price }>
     provider: 'anthropic',
     price: { inputPer1M: 5.0, outputPer1M: 25.0 },
   },
+  // Local open-weight models (Ollama on our own server): no per-token cost.
+  { prefix: 'qwen', provider: 'local', price: { inputPer1M: 0, outputPer1M: 0 } },
+  { prefix: 'gemma', provider: 'local', price: { inputPer1M: 0, outputPer1M: 0 } },
+  { prefix: 'llama', provider: 'local', price: { inputPer1M: 0, outputPer1M: 0 } },
+  { prefix: 'phi', provider: 'local', price: { inputPer1M: 0, outputPer1M: 0 } },
   // OpenAI
   { prefix: 'gpt-4o-mini', provider: 'openai', price: { inputPer1M: 0.15, outputPer1M: 0.6 } },
   { prefix: 'gpt-4o', provider: 'openai', price: { inputPer1M: 2.5, outputPer1M: 10.0 } },

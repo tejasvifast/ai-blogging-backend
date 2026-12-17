@@ -25,6 +25,7 @@ import { findCoverImage } from './image.service'
 import { assessResearch, formatFactSheet, researchTopic, type ResearchSource } from './research'
 import { appendSourcesSection, checkArticleQuality, clampAtWord } from './quality'
 import { researchRecord, reviewArticle, scoreEditorial } from './review'
+import { researchTopicLocal } from './research.local'
 import { triggerRevalidation, postPaths } from '../revalidation/revalidation.service'
 
 export interface GenerateArticleInput {
@@ -49,6 +50,8 @@ export interface GenerateArticleInput {
   scheduledFor?: Date
   /** Campaign item this post fills (recorded in GenerationLog metadata). */
   campaignItemId?: string
+  /** Source pages to research from (the local model has no web search). */
+  seedSources?: ResearchSource[]
 }
 
 /** Accumulates token usage + cost across every call in the pipeline. */
@@ -178,11 +181,13 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     }
 
     // ── Step 0b: Research (search + read sources → brief + fact sheet) ──
-    const research = await researchTopic({
-      topic: input.topic,
-      ...(input.angle ? { angle: input.angle } : {}),
-      seedSources: await campaignItemSources(input.campaignItemId),
-    })
+    // Local model: free research from the given source pages; otherwise the web-search step.
+    const seedSources = [...(input.seedSources ?? []), ...(await campaignItemSources(input.campaignItemId))]
+    const researchArgs = { topic: input.topic, ...(input.angle ? { angle: input.angle } : {}), seedSources }
+    const research =
+      (input.provider ?? env.DEFAULT_AI_PROVIDER) === 'local'
+        ? await researchTopicLocal(researchArgs)
+        : await researchTopic(researchArgs)
     usage.addCost(research.cost)
     const sheet = research.sheet
     const sufficiency = assessResearch(sheet)

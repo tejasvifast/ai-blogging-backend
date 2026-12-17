@@ -1,4 +1,5 @@
-export type AIProviderName = 'anthropic' | 'openai'
+/** `local` = open-weight model on this server via Ollama (no per-token cost). */
+export type AIProviderName = 'anthropic' | 'openai' | 'local'
 
 export interface ChatMessage {
   role: 'user' | 'assistant'

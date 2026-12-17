@@ -289,3 +289,24 @@ model ArticleReview {
 
   @@index([postId, createdAt])
 }
+
+/// Daily topic research for the local-model pipeline (jobs/dailyLocalArticle.job.ts): every
+/// candidate story found in the free feeds, its sources, and what happened to it.
+model ResearchTopic {
+  id        String   @id @default(cuid())
+  /// Research day (YYYY-MM-DD, Asia/Kolkata); one article per day at most.
+  day       String
+  title     String
+  category  String
+  /// [{ title, url, site, publishedAt, official }]
+  sources   Json
+  domains   Int
+  score     Float
+  /// CANDIDATE | SELECTED | WRITTEN | FAILED
+  status    String   @default("CANDIDATE")
+  postId    String?
+  note      String?  @db.Text
+  createdAt DateTime @default(now())
+
+  @@index([day, status])
+}

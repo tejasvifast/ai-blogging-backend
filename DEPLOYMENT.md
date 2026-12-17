@@ -162,3 +162,53 @@ If the VM is lost:
 
 > The `Dockerfile`, `render.yaml` and `railway.json` in this repo are alternative deployment
 > targets. They are not what production uses.
+
+## Local AI (₹0 per article): Ollama on the VM
+
+### Hardware and models
+- **Hardware:** `VM.Standard.A1.Flex`, 2 OCPU (Neoverse-N1, aarch64) and 12 GB RAM, no GPU. This is the
+  Always Free maximum: 1,500 OCPU-h and 9,000 GB-h per month. Do **not** resize; it would cost money.
+- **Engine:** Ollama 0.40.23 (official ARM64 build), a systemd service bound to `127.0.0.1:11434`, never
+  public. Drop-in `/etc/systemd/system/ollama.service.d/techsahi.conf` sets `NUM_PARALLEL=1`,
+  `MAX_LOADED_MODELS=1`, `KEEP_ALIVE=5m`, `Nice=10` and `CPUWeight=50`.
+- **Models** (Apache-2.0, free weights, offline):
+
+  | Role | Tag | Disk | RAM loaded | Measured on this VM |
+  |---|---|---|---|---|
+  | Writer | `qwen3.5:9b` (Q4_K_M) | 6.6 GB | ~6.9 GB | prompt 8.9 tok/s, output 2.5 tok/s |
+  | Extraction and fact-check | `qwen3.5:4b` (Q4_K_M) | 3.3 GB | — | prompt 16.3 tok/s, output 4.65 tok/s |
+
+  Site response stayed at 4–12 ms during generation, and about 4 GB of RAM stays free with the 9B loaded.
+- **Expected run:** about 60–90 minutes per article, one a day.
+
+### Settings
+Production overrides in `../oracle-deploy/server/deploy.sh`:
+- `DEFAULT_AI_PROVIDER=local`, `LOCAL_AI_MODEL`, `LOCAL_AI_HELPER_MODEL`;
+- `AUTO_REVIEW=true` (free with the local model);
+- `DAILY_LOCAL_ARTICLE=true`, `WORKER_CONCURRENCY=1`.
+
+### How it runs
+- **Daily job** (`daily-local-article`, 01:30 IST, one attempt):
+  1. Read free official feeds (`ai/research.local.ts` `FEEDS`).
+  2. Rank stories covered by 2 or more independent sites and skip anything TechSahi already has. Each
+     candidate is recorded in the `ResearchTopic` table.
+  3. Fetch the source pages and extract facts with quotes. A quote counts only if it appears in the page
+     text we downloaded.
+  4. Write, review, and save a **DRAFT**.
+  5. Email tejasvi.fast@gmail.com.
+- **Run now:** Admin → Scheduler → "daily-local-article", or `POST /admin/scheduler/maintenance/daily-local-article/run`.
+
+### Cost guards
+- The local provider never falls back to a paid API.
+- Scheduled and campaign jobs are forced to `local`.
+- The Anthropic key stays only for a manual admin choice.
+
+### Operations
+- **Change model:** `ollama pull <tag>` on the VM, set `LOCAL_AI_MODEL` (and the helper) in `deploy.sh`,
+  then `./deploy.sh backend`. Check that the license allows commercial use first.
+- **Stop:**
+  - automation: set `DAILY_LOCAL_ARTICLE=false` and deploy;
+  - the model server: `sudo systemctl disable --now ollama`.
+- **Restore:** backups are in `~/backups/2026-12-17` on the VM (env files, pm2 dump, nginx and systemd).
+  Removing Ollama means `sudo systemctl disable --now ollama`, then deleting `/usr/local/bin/ollama`,
+  `/usr/local/lib/ollama` and `/usr/share/ollama`.

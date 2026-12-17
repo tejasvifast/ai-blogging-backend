@@ -10,9 +10,11 @@ import {
   JOB_PUBLISH_SCHEDULED,
   JOB_CLEANUP_DRAFTS,
   JOB_RECHECK_PUBLISHED,
+  JOB_DAILY_LOCAL_ARTICLE,
   JOB_CAMPAIGN_RESEARCH,
   registerMaintenanceSchedules,
 } from './scheduler.queue'
+import { env } from '../config/env'
 import { logger } from '../config/logger'
 import { connectDatabase, disconnectDatabase } from '../config/database'
 import { connectRedis, disconnectRedis } from '../config/redis'
@@ -20,6 +22,7 @@ import { generateArticle, GenerationStoppedError } from '../modules/ai/ai.servic
 import { runPublishScheduled } from '../modules/scheduler/jobs/publishScheduled.job'
 import { runCleanupDrafts } from '../modules/scheduler/jobs/cleanupDrafts.job'
 import { runRecheckPublished } from '../modules/scheduler/jobs/recheckPublished.job'
+import { runDailyLocalArticle } from '../modules/scheduler/jobs/dailyLocalArticle.job'
 import {
   syncCronJobs,
   recordCronRun,
@@ -39,7 +42,8 @@ import {
  */
 
 // Concurrency 1 by default — AI generation is expensive and rate-limited.
-const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY ?? 2)
+// One generation at a time on the local model: two would share 2 CPU cores and 12 GB RAM.
+const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY ?? (env.DEFAULT_AI_PROVIDER === 'local' ? 1 : 2))
 
 /** Anthropic/OpenAI errors a retry can't fix (and would only bill again). */
 const NON_RETRYABLE_API_ERROR =
@@ -70,7 +74,13 @@ async function processGeneratePost(
     categoryId: job.data.categoryId,
     authorId: job.data.authorId,
     ...(job.data.tagIds ? { tagIds: job.data.tagIds } : {}),
-    ...(job.data.provider ? { provider: job.data.provider } : {}),
+    // Scheduled work (cron, campaigns) never spends paid API credit while the local model is
+    // the default: only an editor's manual generation may pick a paid provider.
+    ...(env.DEFAULT_AI_PROVIDER === 'local' && job.data.source !== 'manual'
+      ? { provider: 'local' as const }
+      : job.data.provider
+        ? { provider: job.data.provider }
+        : {}),
     ...(job.data.contentModel ? { contentModel: job.data.contentModel } : {}),
     ...(job.data.autoPublish !== undefined ? { autoPublish: job.data.autoPublish } : {}),
     ...(job.data.cronJobId ? { cronJobId: job.data.cronJobId } : {}),
@@ -108,6 +118,8 @@ async function processScheduler(job: Job): Promise<unknown> {
       return runCleanupDrafts()
     case JOB_RECHECK_PUBLISHED:
       return runRecheckPublished()
+    case JOB_DAILY_LOCAL_ARTICLE:
+      return runDailyLocalArticle()
     case JOB_CAMPAIGN_RESEARCH:
       return runCampaignResearch((job.data as { campaignId: string }).campaignId)
     default:

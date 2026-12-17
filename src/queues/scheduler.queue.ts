@@ -1,5 +1,6 @@
 import { Queue } from 'bullmq'
 import { queueConnection } from './connection'
+import { env } from '../config/env'
 import { logger } from '../config/logger'
 
 export const SCHEDULER_QUEUE = 'scheduler'
@@ -9,6 +10,8 @@ export const JOB_PUBLISH_SCHEDULED = 'publish-scheduled'
 export const JOB_CLEANUP_DRAFTS = 'cleanup-drafts'
 /** Post-publication accuracy re-check of live articles (TECHSAHI_QUALITY_STANDARDS.md §7). */
 export const JOB_RECHECK_PUBLISHED = 'recheck-published'
+/** One ₹0 local-model article a day (DAILY_LOCAL_ARTICLE). */
+export const JOB_DAILY_LOCAL_ARTICLE = 'daily-local-article'
 /** One-off: research trending ideas for a topic campaign. */
 export const JOB_CAMPAIGN_RESEARCH = 'campaign-research'
 
@@ -44,6 +47,16 @@ export async function registerMaintenanceSchedules(): Promise<void> {
   // The post-publication re-check is manual (Admin → Scheduler → run now); remove the
   // daily schedule earlier deploys registered.
   await schedulerQueue.removeJobScheduler(JOB_RECHECK_PUBLISHED)
+  // Night run (01:30 IST) so CPU inference doesn't slow the site for readers.
+  if (env.DAILY_LOCAL_ARTICLE) {
+    await schedulerQueue.upsertJobScheduler(
+      JOB_DAILY_LOCAL_ARTICLE,
+      { pattern: '30 1 * * *', tz: 'Asia/Kolkata' },
+      { name: JOB_DAILY_LOCAL_ARTICLE, opts: { attempts: 1 } },
+    )
+  } else {
+    await schedulerQueue.removeJobScheduler(JOB_DAILY_LOCAL_ARTICLE)
+  }
   logger.info(
     'maintenance schedules registered (publish-scheduled: */5m, cleanup-drafts: 3AM, recheck-published: manual)',
   )

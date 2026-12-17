@@ -3,11 +3,13 @@ import { logger } from '../../../config/logger'
 import { ServiceUnavailableError } from '../../../utils/errors'
 import { anthropicProvider } from './anthropic.provider'
 import { openaiProvider } from './openai.provider'
+import { localProvider } from './local.provider'
 import type { AIProvider, AIProviderName, GenerateParams, GenerateResult } from './types'
 
 const providers: Record<AIProviderName, AIProvider> = {
   anthropic: anthropicProvider,
   openai: openaiProvider,
+  local: localProvider,
 }
 
 export function getProvider(name: AIProviderName): AIProvider {
@@ -19,8 +21,14 @@ export function defaultProvider(): AIProvider {
   return providers[env.DEFAULT_AI_PROVIDER]
 }
 
-/** Ordered fallback chain: default first, then the other configured provider. */
+/**
+ * Ordered fallback chain: default first, then the other configured provider.
+ * The local model never falls back to a paid API: a local failure must not silently bill.
+ */
 function fallbackChain(preferred?: AIProviderName): AIProvider[] {
+  if (preferred === 'local' || (!preferred && env.DEFAULT_AI_PROVIDER === 'local')) {
+    return [localProvider].filter((p) => p.isConfigured())
+  }
   const order: AIProviderName[] =
     preferred === 'openai'
       ? ['openai', 'anthropic']

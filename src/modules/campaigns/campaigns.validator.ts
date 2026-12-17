@@ -27,7 +27,7 @@ export const createCampaignSchema = z
     .default('US'),
   categoryId: cuid,
   tagIds: z.array(cuid).max(20).optional(),
-  provider: z.enum(['anthropic', 'openai']).optional(),
+  provider: z.enum(['anthropic', 'openai', 'local']).optional(),
   contentModel: z.string().min(1).max(60).optional(),
   timeSlots: timeSlots.optional(),
   timezone: z.string().min(1).max(60).optional(),

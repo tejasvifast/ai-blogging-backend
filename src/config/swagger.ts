@@ -357,7 +357,7 @@ const spec = {
                   topic: { type: 'string' },
                   categoryId: { type: 'string' },
                   tagIds: { type: 'array', items: { type: 'string' } },
-                  provider: { type: 'string', enum: ['anthropic', 'openai'] },
+                  provider: { type: 'string', enum: ['anthropic', 'openai', 'local'] },
                   contentModel: { type: 'string' },
                   autoPublish: { type: 'boolean' },
                 },

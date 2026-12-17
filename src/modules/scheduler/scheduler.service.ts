@@ -9,6 +9,7 @@ import {
   JOB_PUBLISH_SCHEDULED,
   JOB_CLEANUP_DRAFTS,
   JOB_RECHECK_PUBLISHED,
+  JOB_DAILY_LOCAL_ARTICLE,
 } from '../../queues/scheduler.queue'
 import {
   cronConfigToJobData,
@@ -174,14 +175,15 @@ export async function recordCronRun(
 // ── Maintenance run-now (manual trigger) ───────────────────────
 
 export async function runMaintenanceNow(
-  which: 'publish-scheduled' | 'cleanup-drafts' | 'recheck-published',
+  which: 'publish-scheduled' | 'cleanup-drafts' | 'recheck-published' | 'daily-local-article',
 ): Promise<{ jobId: string }> {
-  const name =
-    which === 'publish-scheduled'
-      ? JOB_PUBLISH_SCHEDULED
-      : which === 'recheck-published'
-        ? JOB_RECHECK_PUBLISHED
-        : JOB_CLEANUP_DRAFTS
+  const names = {
+    'publish-scheduled': JOB_PUBLISH_SCHEDULED,
+    'cleanup-drafts': JOB_CLEANUP_DRAFTS,
+    'recheck-published': JOB_RECHECK_PUBLISHED,
+    'daily-local-article': JOB_DAILY_LOCAL_ARTICLE,
+  } as const
+  const name = names[which]
   const job = await schedulerQueue.add(name, {})
   return { jobId: job.id as string }
 }
