@@ -59,3 +59,21 @@ describe('feed research', () => {
     expect(rankTopics(items, ['Gemini 4 launches for developers'], now).every((c) => !/Gemini/.test(c.title))).toBe(true)
   })
 })
+
+describe('relatedLinks', () => {
+  const realFetch = global.fetch
+  afterEach(() => {
+    global.fetch = realFetch
+  })
+  it('returns links to other sites, skipping the same site, social and store links', async () => {
+    const html = `<a href="https://blog.google/x">same</a><a href="https://developers.google.com/y">same root</a>
+      <a href="https://twitter.com/google">tweet</a><a href="https://github.com/google/lyria">GitHub repo</a>
+      <a href="https://www.amazon.in/s?k=x">buy</a><a href="https://arxiv.org/abs/1234">Paper on arXiv</a>`
+    global.fetch = (async () => new Response(html, { status: 200 })) as unknown as typeof fetch
+    const { relatedLinks } = await import('../../src/modules/ai/research.local')
+    expect((await relatedLinks('https://blog.google/lyria-4')).map((l) => l.url)).toEqual([
+      'https://github.com/google/lyria',
+      'https://arxiv.org/abs/1234',
+    ])
+  })
+})

@@ -5,7 +5,7 @@ import { logger } from '../../../config/logger'
 import { sendEmail } from '../../../utils/email'
 import { generateArticle } from '../../ai/ai.service'
 import { isNearDuplicate } from '../../../utils/text'
-import { fetchFeeds, rankTopics, type TopicCandidate } from '../../ai/research.local'
+import { fetchFeeds, rankTopics, relatedLinks, type TopicCandidate } from '../../ai/research.local'
 
 /**
  * Daily articles (DAILY_ARTICLES, 3–5): find the best-covered tech stories in free official
@@ -55,10 +55,12 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
   // already tried today (a manual re-run continues where the night run stopped).
   const triedTitles = new Set(tried.map((t) => t.title))
   const ranked = rankTopics(items, existing.map((p) => p.title))
-    .filter((c) => c.domains >= 2)
+    // Covered by 2+ sites, or announced by an official source (its outbound links supply the
+    // independent sources; research still needs facts confirmed on 2+ sites).
+    .filter((c) => c.domains >= 2 || c.official)
     .filter((c) => !triedTitles.has(c.title.slice(0, 300)))
   if (!ranked.length) {
-    await notify('no new article today', [`${items.length} feed items checked; no new story had coverage from 2+ independent sites.`])
+    await notify('no new article today', [`${items.length} feed items checked; no new official announcement or multi-site story was found.`])
     return { status: 'no-topic', written: [] }
   }
 
@@ -102,7 +104,10 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
         // Writing provider (WRITER_PROVIDER); research and checks stay on the local model.
         provider: env.WRITER_PROVIDER || 'local',
         autoPublish: false,
-        seedSources: candidate.items.map((i) => ({ title: i.title, url: i.url })),
+        seedSources: [
+          ...candidate.items.map((i) => ({ title: i.title, url: i.url })),
+          ...(await relatedLinks((candidate.items.find((i) => i.feed.official) ?? candidate.items[0]!).url)),
+        ],
       })
       await prisma.researchTopic.update({ where: { id: row.id }, data: { status: 'WRITTEN', postId: result.postId } })
       written.push(`"${candidate.title}" — https://techsahi.com/admin/posts/${result.postId}/edit`)

@@ -231,6 +231,15 @@ export function normaliseFactSheet(
   }
 }
 
+const GENERIC_LABELS = new Set(['www', 'blog', 'blogs', 'news', 'newsroom', 'developers', 'developer', 'docs', 'support', 'cloud', 'com', 'org', 'net', 'co', 'uk', 'in', 'io', 'dev', 'ai', 'app', 'gov'])
+
+/** Same publisher if the hosts share a non-generic label (e.g. "google", "microsoft"). */
+export function sameCompany(a: string, b: string): boolean {
+  const brands = (h: string) => new Set(h.toLowerCase().split('.').filter((l) => l && !GENERIC_LABELS.has(l)))
+  const ba = brands(a)
+  return [...brands(b)].some((l) => ba.has(l))
+}
+
 /**
  * Is the research good enough to write from? Every fact already has a source URL that the
  * search or fetch returned (normaliseFactSheet drops the rest); require enough of them from
@@ -242,7 +251,12 @@ export function assessResearch(sheet: FactSheet | null): {
   reasons: string[]
 } {
   if (!sheet) return { sufficient: false, reasons: ['no usable research'] }
-  const domains = new Set(sheet.facts.map((f) => host(f.source)))
+  // Independent = different publishers: blog.google and developers.google.com are one.
+  const publishers: string[] = []
+  for (const h of new Set(sheet.facts.map((f) => host(f.source)))) {
+    if (!publishers.some((p) => sameCompany(p, h))) publishers.push(h)
+  }
+  const domains = new Set(publishers)
   const reasons: string[] = []
   if (sheet.facts.length < MIN_VERIFIED_FACTS) {
     reasons.push(`only ${sheet.facts.length} sourced fact(s) (need ${MIN_VERIFIED_FACTS})`)

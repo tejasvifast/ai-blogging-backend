@@ -5,7 +5,7 @@ import { isNearDuplicate } from '../../utils/text'
 import { fetchPageText } from './factcheck'
 import { generate } from './providers'
 import { dateContext } from './prompts/system'
-import { normaliseFactSheet, type ResearchResult, type ResearchSource } from './research'
+import { normaliseFactSheet, sameCompany, type ResearchResult, type ResearchSource } from './research'
 
 /**
  * ₹0 research for the local model (TECHSAHI_QUALITY_STANDARDS.md §2).
@@ -128,7 +128,7 @@ export function rankTopics(items: FeedItem[], existingTitles: string[], now = ne
   const recent = items.filter((i) => !i.publishedAt || now.getTime() - i.publishedAt.getTime() < maxAgeDays * 864e5)
   const groups: FeedItem[][] = []
   for (const item of recent) {
-    const g = groups.find((grp) => grp.some((x) => isNearDuplicate(x.title, item.title, 0.35)))
+    const g = groups.find((grp) => grp.some((x) => isNearDuplicate(x.title, item.title, 0.3)))
     if (g) g.push(item)
     else groups.push([item])
   }
@@ -150,6 +150,40 @@ export function rankTopics(items: FeedItem[], existingTitles: string[], now = ne
     })
     .filter((c) => !existingTitles.some((t) => isNearDuplicate(c.title, t, 0.5)))
     .sort((a, b) => b.score - a.score)
+}
+
+/** Hosts that are never useful as a second source (social, sharing, tracking, stores). */
+const SKIP_LINK_HOSTS =
+  /(^|\.)(twitter\.com|x\.com|facebook\.com|linkedin\.com|instagram\.com|youtube\.com|youtu\.be|reddit\.com|t\.co|bit\.ly|tiktok\.com|pinterest\.com|whatsapp\.com|feedburner\.com|doubleclick\.net|google-analytics\.com|amazon\.[a-z.]+|flipkart\.com|apps\.apple\.com|play\.google\.com)$/i
+
+/**
+ * Pages on other sites that an article links to (docs, GitHub, partner announcements) —
+ * independent second sources for a story only one feed covers. The research step still has
+ * to confirm facts on 2+ sites, so these only help when they really state the facts.
+ */
+export async function relatedLinks(url: string, max = 3): Promise<ResearchSource[]> {
+  try {
+    const res = await fetch(url, { headers: { 'user-agent': UA }, signal: AbortSignal.timeout(20_000) })
+    if (!res.ok) return []
+    const html = await res.text()
+    const own = host(url)
+    const seen = new Set<string>()
+    const out: ResearchSource[] = []
+    for (const m of html.matchAll(/<a\s[^>]*href="(https?:\/\/[^"#]+)"[^>]*>([\s\S]*?)<\/a>/gi)) {
+      const link = m[1]!.replace(/&amp;/g, '&')
+      const h = host(link)
+      // Skip the same company (blog.google ↔ developers.google.com share "google") and noise.
+      if (sameCompany(h, own) || SKIP_LINK_HOSTS.test(h) || seen.has(h)) continue
+      const text = decode(m[2]!)
+      if (text.length < 4) continue
+      seen.add(h)
+      out.push({ title: text.slice(0, 120), url: link })
+      if (out.length >= max) break
+    }
+    return out
+  } catch {
+    return []
+  }
 }
 
 const MAX_SOURCES = 4
