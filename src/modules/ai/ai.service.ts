@@ -191,7 +191,8 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
       throw new GenerationStoppedError(
         `Research insufficient — article not written: ${[research.unavailableReason, ...sufficiency.reasons].filter(Boolean).join('; ')}`,
         'research_insufficient',
-        true,
+        // Retrying the same topic rarely finds better sources and costs another research run.
+        false,
         {
           research: researchRecord(sheet, {
             searches: research.searches,
@@ -302,14 +303,13 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
       // Unusable draft (refusal text, invented experience…): fail so the job retries.
       throw new ServiceUnavailableError(`Quality gate rejected the article: ${hard.join('; ')}`)
     }
-    const scores = await scoreEditorial(
-      input.topic,
-      content,
-      factSheet,
-      (r) => usage.record(r),
-      input.provider,
-    )
+    // Paid checks (fact-check pass + checklist) only with AUTO_REVIEW; otherwise the editor
+    // runs them from admin ("Run review") so generation never spends extra credit.
+    const scores = env.AUTO_REVIEW
+      ? await scoreEditorial(input.topic, content, factSheet, (r) => usage.record(r), input.provider)
+      : null
     const review = await reviewArticle({
+      paidChecks: env.AUTO_REVIEW,
       topic: input.topic,
       content,
       sheet,
@@ -404,12 +404,15 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         readingTime: readingTimeMinutes(content),
         publishedAt: publish ? new Date() : null,
         scheduledFor,
-        reviewStatus: review.status,
+        // Free checks only → "not reviewed" until the editor runs the full review (a FAIL stays FAIL).
+        reviewStatus: env.AUTO_REVIEW || review.status === 'FAIL' ? review.status : null,
         reviews: {
           create: {
             status: review.status,
             decidedBy: 'gate',
-            reasons: review.reasons,
+            reasons: env.AUTO_REVIEW
+              ? review.reasons
+              : [...review.reasons, 'free checks only — run the full review before approving'],
             claims: {
               summary: review.summary,
               claims: review.claims.map((c) => ({

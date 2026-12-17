@@ -11,7 +11,8 @@ import {
 import { setReviewStatus } from '../../posts/review.service'
 
 /**
- * Post-publication accuracy check (TECHSAHI_QUALITY_STANDARDS.md §7). Daily, re-checks the
+ * Post-publication accuracy check (TECHSAHI_QUALITY_STANDARDS.md §7). Run on demand from
+ * Admin → Scheduler (no API cost: it only downloads cited pages). Re-checks the
  * live articles that were checked longest ago — most-read first — against their cited
  * sources: dead references, figures no longer on the cited page, unsourced figures and
  * unattributed benchmarks.

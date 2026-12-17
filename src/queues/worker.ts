@@ -41,6 +41,10 @@ import {
 // Concurrency 1 by default — AI generation is expensive and rate-limited.
 const CONCURRENCY = Number(process.env.WORKER_CONCURRENCY ?? 2)
 
+/** Anthropic/OpenAI errors a retry can't fix (and would only bill again). */
+const NON_RETRYABLE_API_ERROR =
+  /credit balance is too low|insufficient_quota|invalid x-api-key|authentication_error|permission_error/i
+
 async function processGeneratePost(
   job: Job<GeneratePostJobData, GeneratePostJobResult>,
 ): Promise<GeneratePostJobResult> {
@@ -74,9 +78,15 @@ async function processGeneratePost(
     ...(job.data.scheduledFor ? { scheduledFor: new Date(job.data.scheduledFor) } : {}),
     ...(itemId ? { campaignItemId: itemId } : {}),
   }).catch((err: unknown) => {
-    // A duplicate topic won't change on retry: fail now instead of spending retries.
-    if (err instanceof GenerationStoppedError && !err.retryable)
-      throw new UnrecoverableError(err.message)
+    // Retries cost money: never retry what can't succeed on a second try — a duplicate or
+    // insufficient-research stop, an empty API balance, or a bad API key.
+    const message = err instanceof Error ? err.message : String(err)
+    if (
+      (err instanceof GenerationStoppedError && !err.retryable) ||
+      NON_RETRYABLE_API_ERROR.test(message)
+    ) {
+      throw new UnrecoverableError(message)
+    }
     throw err
   })
 

@@ -37,6 +37,7 @@ jest.mock('../../src/modules/revalidation/revalidation.service', () => ({
 }))
 
 import { prisma } from '../../src/config/database'
+import { env } from '../../src/config/env'
 import { generate } from '../../src/modules/ai/providers'
 import { researchTopic, type FactSheet } from '../../src/modules/ai/research'
 import { generateArticle } from '../../src/modules/ai/ai.service'
@@ -118,6 +119,8 @@ const researched = { sheet, pageTexts: pages, cost: 0, searches: 3, fetches: 2, 
 
 beforeEach(() => {
   jest.clearAllMocks()
+  // These scenarios exercise the full (paid) review; the manual default is tested below.
+  ;(env as { AUTO_REVIEW: boolean }).AUTO_REVIEW = true
   ;(researchTopic as jest.Mock).mockResolvedValue(researched)
 })
 
@@ -131,6 +134,23 @@ describe('publishing workflow', () => {
     expect(created().content).toContain('## Sources')
   })
 
+  it('AUTO_REVIEW off (default): free checks only — no paid review calls, saved as not reviewed', async () => {
+    ;(env as { AUTO_REVIEW: boolean }).AUTO_REVIEW = false
+    scriptModel()
+    await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
+    const systems = (generate as jest.Mock).mock.calls.map((c) => String(c[0].system ?? ''))
+    expect(systems.some((s) => s.includes('independent fact checker'))).toBe(false)
+    expect(systems.some((s) => s.includes('strict technology editor'))).toBe(false)
+    expect(created().reviewStatus).toBeNull()
+    expect(created().reviews.create.reasons.join()).toMatch(/run the full review/)
+  })
+
+  it('insufficient research is not retried (no second paid research run)', async () => {
+    ;(researchTopic as jest.Mock).mockResolvedValue({ ...researched, sheet: null, unavailableReason: 'too few facts' })
+    scriptModel()
+    await expect(run()).rejects.toMatchObject({ name: 'GenerationStoppedError', retryable: false })
+  })
+
   it('stops before writing when the topic duplicates an existing article', async () => {
     ;(prisma.post.findMany as jest.Mock).mockResolvedValueOnce([{ slug: 'pqc', title: 'Post-quantum cryptography' }])
     scriptModel()
@@ -140,7 +160,8 @@ describe('publishing workflow', () => {
   })
 
   it('stops before writing when research is insufficient — nothing is saved', async () => {
-    const thin = { ...sheet, facts: sheet.facts.map((f) => ({ ...f, evidenceVerified: false })) }
+    // Two facts from one site: not enough to write from.
+    const thin = { ...sheet, facts: sheet.facts.filter((f) => f.source === NIST).slice(0, 2) }
     ;(researchTopic as jest.Mock).mockResolvedValue({ ...researched, sheet: thin })
     scriptModel()
     await expect(run()).rejects.toThrow(/Research insufficient/)

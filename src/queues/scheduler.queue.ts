@@ -28,7 +28,7 @@ export const schedulerQueue = new Queue(SCHEDULER_QUEUE, {
  * are idempotent by id — safe to call on every boot.
  *   publish-scheduled → every 5 minutes
  *   cleanup-drafts    → daily at 3 AM (reports stale drafts; deletes nothing)
- *   recheck-published → daily at 4 AM (re-verifies 5 live articles against their sources)
+ *   recheck-published → manual only (Admin → Scheduler); re-verifies 5 live articles
  */
 export async function registerMaintenanceSchedules(): Promise<void> {
   await schedulerQueue.upsertJobScheduler(
@@ -41,12 +41,10 @@ export async function registerMaintenanceSchedules(): Promise<void> {
     { pattern: '0 3 * * *' },
     { name: JOB_CLEANUP_DRAFTS },
   )
-  await schedulerQueue.upsertJobScheduler(
-    JOB_RECHECK_PUBLISHED,
-    { pattern: '0 4 * * *' },
-    { name: JOB_RECHECK_PUBLISHED },
-  )
+  // The post-publication re-check is manual (Admin → Scheduler → run now); remove the
+  // daily schedule earlier deploys registered.
+  await schedulerQueue.removeJobScheduler(JOB_RECHECK_PUBLISHED)
   logger.info(
-    'maintenance schedules registered (publish-scheduled: */5m, cleanup-drafts: 3AM, recheck-published: 4AM)',
+    'maintenance schedules registered (publish-scheduled: */5m, cleanup-drafts: 3AM, recheck-published: manual)',
   )
 }

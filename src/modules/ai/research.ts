@@ -83,9 +83,10 @@ export interface ResearchResult {
 }
 
 const WEB_SEARCH_COST_USD = 0.01
-const MAX_SEARCHES = 6
-const MAX_FETCHES = 8
-const MAX_CONTINUATIONS = 4
+// Kept small on purpose: every search/fetch and continuation is billed.
+const MAX_SEARCHES = 3
+const MAX_FETCHES = 3
+const MAX_CONTINUATIONS = 1
 const MIN_FACTS = 3
 const ARTICLE_TYPES: ArticleType[] = ['news', 'explainer', 'tutorial', 'comparison']
 const FACT_KINDS: FactKind[] = [
@@ -231,29 +232,25 @@ export function normaliseFactSheet(
 }
 
 /**
- * Is the research good enough to write from? Requires quote-verified facts from
- * more than one site, so a single page (or unread search snippets) can't carry an article.
+ * Is the research good enough to write from? Every fact already has a source URL that the
+ * search or fetch returned (normaliseFactSheet drops the rest); require enough of them from
+ * more than one site. Quote verification is shown as a bonus label ([confirmed]) but isn't
+ * required — matching verbatim quotes against page text proved too brittle to gate on.
  */
 export function assessResearch(sheet: FactSheet | null): {
   sufficient: boolean
   reasons: string[]
 } {
   if (!sheet) return { sufficient: false, reasons: ['no usable research'] }
-  const verified = sheet.facts.filter((f) => f.evidenceVerified)
-  const domains = new Set(verified.map((f) => host(f.source)))
+  const domains = new Set(sheet.facts.map((f) => host(f.source)))
   const reasons: string[] = []
-  if (verified.length < MIN_VERIFIED_FACTS) {
-    reasons.push(
-      `only ${verified.length} fact(s) confirmed in source pages (need ${MIN_VERIFIED_FACTS})`,
-    )
+  if (sheet.facts.length < MIN_VERIFIED_FACTS) {
+    reasons.push(`only ${sheet.facts.length} sourced fact(s) (need ${MIN_VERIFIED_FACTS})`)
   }
   if (domains.size < MIN_SOURCE_DOMAINS) {
-    reasons.push(
-      `confirmed facts come from ${domains.size} site(s) (need ${MIN_SOURCE_DOMAINS} independent sites)`,
-    )
+    reasons.push(`facts come from ${domains.size} site(s) (need ${MIN_SOURCE_DOMAINS} independent sites)`)
   }
-  if (!sheet.brief?.searchIntent || !sheet.brief.originalValue)
-    reasons.push('research brief incomplete')
+  if (!sheet.brief?.searchIntent) reasons.push('research brief incomplete')
   return { sufficient: reasons.length === 0, reasons }
 }
 
@@ -313,6 +310,9 @@ export function formatFactSheet(sheet: FactSheet): string {
   return lines.join('\n')
 }
 
+/** Models that accept `effort` and server-side `fallbacks`. */
+const MODERN_MODEL = /claude-(sonnet-5|opus-5|fable-5|opus-4-[678]|sonnet-4-6)/
+
 /** Web tool versions the model supports (dynamic-filtering variants need Sonnet/Opus 4.6+). */
 function webTools(model: string): Anthropic.Beta.BetaToolUnion[] {
   const basic = /haiku-4|sonnet-4-5|opus-4-5|claude-3/.test(model)
@@ -335,7 +335,7 @@ Topic: "${topic}"${angle ? `\nAngle: ${angle}` : ''}
 
 1. Understand the topic: what it is, why it matters now, who the reader is, and what they want to learn.
 2. Search for current, authoritative information. Source priority: (1) official documentation, company announcements, government/regulators, standards bodies, original research papers; (2) established tech publications, independent benchmarks, security research organisations; (3) developer blogs and community posts — context only, never the sole evidence for an important claim.
-3. FETCH and READ the 3–8 most important source pages with web_fetch before recording facts from them. Do not record a fact you only saw in a search snippet unless you could not fetch the page (then leave "evidence" empty).
+3. FETCH and READ the 2–3 most important source pages with web_fetch before recording facts from them. Do not record a fact you only saw in a search snippet unless you could not fetch the page (then leave "evidence" empty).
 4. Cross-check important numbers (statistics, prices, specs, benchmarks, dates) against a second independent source where possible. Several sites repeating one press release are ONE source. If sources disagree, record both under "disagreements" — never silently pick the more impressive number.
 5. Benchmarks: record a benchmark only with who ran it, whether independent / vendor / academic, and the environment (hardware), software versions, workload and method when stated. Otherwise put it under "gaps".
 6. Product or buying-guide topics: also research India — official availability, Indian configuration, approximate INR price from the manufacturer's India site or an Indian retailer (Amazon.in, Flipkart, Croma, Reliance Digital, Vijay Sales), with the date; and the US price for comparison.
@@ -400,13 +400,17 @@ export async function researchTopic(args: {
     for (let i = 0; i <= MAX_CONTINUATIONS; i++) {
       const res = await client.beta.messages.create({
         model,
-        max_tokens: 16000,
+        max_tokens: 8000,
         messages,
         tools: webTools(model),
-        output_config: { effort: 'high' },
-        // Safety-classifier declines are retried on a fallback model inside the same call.
-        betas: ['server-side-fallback-2026-07-01'],
-        fallbacks: 'default',
+        // Effort and server-side fallbacks exist only on current-generation models.
+        ...(MODERN_MODEL.test(model)
+          ? {
+              output_config: { effort: env.RESEARCH_EFFORT },
+              betas: ['server-side-fallback-2026-07-01'],
+              fallbacks: 'default' as const,
+            }
+          : {}),
       })
       inputTokens += res.usage.input_tokens
       outputTokens += res.usage.output_tokens
@@ -459,6 +463,7 @@ export async function researchTopic(args: {
   } catch (err) {
     logger.warn('research fact sheet unparseable', { topic: args.topic, error: String(err) })
   }
+  logger.info('research done', { topic: args.topic, model, searches, fetches, pagesWithText: pageTexts.size, cost })
   const base = { pageTexts, cost, searches, fetches, model }
   return sheet
     ? { sheet, ...base }

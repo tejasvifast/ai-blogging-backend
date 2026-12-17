@@ -54,9 +54,17 @@ const envSchema = z
     OPENAI_API_KEY: z.string().optional().default(''),
     DEFAULT_AI_PROVIDER: z.enum(['anthropic', 'openai']).default('anthropic'),
     DEFAULT_AI_MODEL: z.string().default('claude-haiku-4-5-20251001'),
-    // Research (web search + reading sources) and the post-writing fact check need a stronger
-    // reader than the writer model (TECHSAHI_QUALITY_STANDARDS.md §2).
-    RESEARCH_AI_MODEL: z.string().default('claude-sonnet-5-5'),
+    // Research (web search + reading sources) and the fact-check pass. Haiku keeps the API
+    // bill low; set claude-sonnet-5-5 for more thorough (pricier) research.
+    RESEARCH_AI_MODEL: z.string().default('claude-haiku-4-5-20251001'),
+    // Effort for models that support it (Sonnet/Opus 4.6+); ignored on Haiku 4.5.
+    RESEARCH_EFFORT: z.enum(['low', 'medium', 'high']).default('low'),
+    // Run the paid fact-check pass + editorial checklist on every generated article.
+    // Off: generation runs only the free checks and the editor clicks "Run review".
+    AUTO_REVIEW: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
     // Every AI article waits for an editor's "Approve & publish", even when it passes review.
     REQUIRE_EDITOR_APPROVAL: z
       .enum(['true', 'false'])

@@ -27,8 +27,8 @@
 
 ## 2. Research, review and approval (every article)
 
-**Research before writing (non-negotiable).** `ai/research.ts`, run on `RESEARCH_AI_MODEL` (Claude
-Sonnet 5.5):
+**Research before writing (non-negotiable).** `ai/research.ts`, run on `RESEARCH_AI_MODEL` (default
+Claude Haiku 4.5 to keep API costs low; at most 3 searches and 3 page reads):
 1. Search, then fetch and read the key source pages.
 2. Produce a research brief: objective, audience, search intent, original value, and what must not be
    said.
@@ -37,11 +37,18 @@ Sonnet 5.5):
 4. Record benchmarks only with who measured them, whether independent or vendor, and the environment.
    Record source disagreements and verification gaps.
 
-**If the research is insufficient, the article is not written.** That means fewer than 3 confirmed
-facts, fewer than 2 independent sites, or an incomplete brief. The reason is logged and the campaign
-item is marked failed. Topics that duplicate an existing article are skipped too.
+**If the research is insufficient, the article is not written.** That means fewer than 3 sourced
+facts, fewer than 2 independent sites, or no search intent in the brief. The reason is logged, the
+campaign item is marked failed, and **it is not retried**: retries cost credit. Topics that duplicate
+an existing article are skipped. An empty API balance or a bad key is never retried either.
 
-**Review after writing.** `ai/review.ts` runs:
+**Review after writing (manual by default, to save API credit).**
+- **At generation:** only the **free** checks run: the deterministic gate, the claim-by-claim source
+  check and the benchmark check. The draft is saved as *not reviewed*.
+- **The full review**, including the paid fact-check pass and checklist, runs when the editor clicks
+  **Run review** in admin. Set `AUTO_REVIEW=true` to run it on every generated article.
+
+The full review in `ai/review.ts` runs:
 - the deterministic gate;
 - the **claim-by-claim source check** (`ai/factcheck.ts`): every figure must appear on the page it
   cites. An HTTP 200 alone is never proof;
@@ -217,8 +224,8 @@ is PASS.
 | Lighthouse (performance, accessibility, best practices, SEO), compared with the baseline | `npm run quality:lighthouse` | on demand and before or after UI changes |
 | Responsive layout: no sideways scrolling or overflowing elements at 390px and 768px on 8 key pages (installed Chrome, no dependencies) | `npm run quality:responsive [-- <baseUrl>]` | before and after every UI change |
 | Claim-by-claim source check over all posts (figures vs cited pages, unattributed benchmarks) | `npm run quality:content -- --claims [--drafts]` (backend) | after content changes and on demand |
-| Editorial review (research gate, claim check, fact-check pass, checklist → PASS / NEEDS_REVISION / FAIL) | built into generation; admin **Re-run review** | every AI article; after every edit |
-| Post-publication re-check (5 live articles a day, most-read first) | `recheck-published` job (4 AM); admin Scheduler → run now | daily |
+| Editorial review (claim check, fact-check pass, checklist → PASS / NEEDS_REVISION / FAIL) | free checks at generation; full review via admin **Run review** (or `AUTO_REVIEW=true`) | before approving any AI article; after every edit |
+| Post-publication re-check (5 live articles per run, most-read first; no API cost) | `recheck-published` job: Admin → Scheduler → run now | manually, at least weekly |
 
 **Not automated:** pixel-level visual regression testing would need a screenshot-diff suite
 (Playwright), which is heavier than this site needs. `quality:responsive --shots=<dir>` saves
@@ -244,8 +251,8 @@ full-page screenshots, so a person can look over UI changes at 390px and 768px.
 
 Our responsibility doesn't end at publication.
 
-1. **Re-check regularly.** The `recheck-published` job checks 5 live articles a day: those checked
-   longest ago first, ties going to the most-read. It looks for dead references, figures no longer on
+1. **Re-check regularly.** The `recheck-published` job (manual: Admin → Scheduler → run now, no API
+   cost) checks 5 live articles per run: those checked longest ago first, ties going to the most-read. It looks for dead references, figures no longer on
    their cited page, unsourced figures and unattributed benchmarks. Problems set the article to
    NEEDS_REVISION and put it in the admin "Needs revision" list. Nothing is unpublished or edited
    automatically.

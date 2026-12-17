@@ -131,6 +131,11 @@ export async function reviewArticle(args: {
    * instead of failing it — their claims are still checked against the cited pages.
    */
   allowWithoutResearch?: boolean
+  /**
+   * false = free checks only (gate, claim-vs-source, benchmarks): no fact-check pass, no
+   * checklist. Used at generation while AUTO_REVIEW is off; the editor runs the full review.
+   */
+  paidChecks?: boolean
 }): Promise<ArticleReviewResult> {
   const report = checkArticleQuality(args.content, {
     ...(args.sheet ? { allowedSources: args.sheet.sources.map((s) => s.url) } : {}),
@@ -138,17 +143,21 @@ export async function reviewArticle(args: {
   })
   const unattributedBenchmarks = checkBenchmarks(args.content)
   const claims = await verifyClaims(extractClaims(args.content), pageCache(args.pageTexts))
+  const paid = args.paidChecks !== false
   const factCheck =
-    !args.sheet && args.allowWithoutResearch
+    !paid || (!args.sheet && args.allowWithoutResearch)
       ? []
       : await runFactCheck(args.topic, claims, args.sheet, args.onUsage)
-  const { status, reasons } = decideReview({
+  const decision = decideReview({
     report,
     scores: args.scores,
     claims,
     unattributedBenchmarks,
     factCheck,
   })
+  // Free-only review: the checklist wasn't skipped by failure, it wasn't run.
+  const reasons = paid ? decision.reasons : decision.reasons.filter((r) => r !== 'editorial checklist unavailable')
+  const status = paid ? decision.status : decision.status === 'FAIL' ? 'FAIL' : reasons.length ? 'NEEDS_REVISION' : 'PASS'
   return {
     status,
     reasons,

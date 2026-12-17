@@ -96,13 +96,16 @@ facts/sources/testing/experience, cite sources inline + a Sources section, and p
 
 **Pipeline** (`ai/ai.service.ts` `generateArticle`):
 1. **Duplicate-topic check:** a duplicate skips generation without retry.
-2. **Research** (`ai/research.ts`, `RESEARCH_AI_MODEL` = Sonnet 5.5, web search + web fetch): a brief,
+2. **Research** (`ai/research.ts`, `RESEARCH_AI_MODEL` = Haiku 4.5 by default, at most 3 searches and 3 fetches): a brief,
    and facts with source, publisher, date and a quote checked against the fetched page, plus benchmark
    context, disagreements and gaps.
 3. **Insufficient research:** no article is written (`GenerationStoppedError`, logged; the campaign
-   item fails).
+   item fails). It is **not retried**, and neither are credit or auth errors (`worker.ts`), because
+   retries bill again.
 4. **Writing:** done on the writer model, only from the sheet.
-5. **Review** (`ai/review.ts`):
+5. **Review** (`ai/review.ts`). With `AUTO_REVIEW=false` (default), only the free checks run at
+   generation and the post is saved as *not reviewed*; the editor's **Run review** does the full,
+   paid review:
    - the deterministic gate (`ai/quality.ts`);
    - the claim-by-claim source check (`ai/factcheck.ts`: figures vs cited page text, never HTTP 200
      alone);
@@ -123,8 +126,11 @@ facts/sources/testing/experience, cite sources inline + a Sources section, and p
 - Review status is written with raw SQL (`setReviewStatus`) so reviews never bump `updatedAt`.
 
 **Post-publication:**
-- `recheck-published` (4 AM daily, 5 posts, most-read first) re-checks live posts and flags
-  NEEDS_REVISION. It never unpublishes.
+- `recheck-published` (manual: Admin → Scheduler; 5 posts per run, most-read first, no API cost)
+  re-checks live posts and flags NEEDS_REVISION. It never unpublishes.
+- **Cost lesson (Dec 16):** Sonnet research at high effort, plus an always-insufficient rule and 3
+  retries per topic, emptied the Anthropic balance in a day. Keep research cheap, never retry paid
+  failures, and leave paid review manual.
 - `cleanup-drafts` no longer deletes anything; it only reports stale drafts.
 
 **Tests:** `tests/unit/pipeline.test.ts`, `factcheck.test.ts` and `quality.test.ts` cover the
