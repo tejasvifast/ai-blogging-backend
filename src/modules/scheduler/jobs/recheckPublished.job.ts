@@ -8,7 +8,9 @@ import {
   summariseClaims,
   verifyClaims,
 } from '../../ai/factcheck'
-import { setReviewStatus } from '../../posts/review.service'
+import { env } from '../../../config/env'
+import { sendEmail } from '../../../utils/email'
+import { rerunReview, setReviewStatus } from '../../posts/review.service'
 
 /**
  * Post-publication accuracy check (TECHSAHI_QUALITY_STANDARDS.md §7). Run on demand from
@@ -23,7 +25,9 @@ import { setReviewStatus } from '../../posts/review.service'
  * The review status is written without touching updatedAt, so the public "Updated" date
  * only changes when the article itself is corrected.
  */
-export const RECHECK_BATCH = 5
+/** Live articles audited per run (each full local review takes ~10 minutes of CPU). */
+export const RECHECK_BATCH = 3
+const AUDITOR = { id: 'nightly-audit', role: 'ADMIN' as const }
 
 export async function runRecheckPublished(
   batch = RECHECK_BATCH,
@@ -49,6 +53,30 @@ export async function runRecheckPublished(
   const due = posts
     .sort((a, b) => lastChecked(a) - lastChecked(b) || b.views - a.views)
     .slice(0, batch)
+
+  // With the free local model, the audit is the full review: claim-vs-source check, a separate
+  // fact-check pass and the editorial checklist (posts/review.service.ts rerunReview).
+  if (env.DEFAULT_AI_PROVIDER === 'local') {
+    const flaggedLocal: string[] = []
+    for (const post of due) {
+      try {
+        const review = await rerunReview(post.id, AUDITOR, 'recheck')
+        if (review.status !== 'PASS') flaggedLocal.push(`${post.slug}: ${review.status} — ${(review.reasons as string[]).slice(0, 3).join('; ')}`)
+      } catch (err) {
+        logger.warn('local audit failed for post', { slug: post.slug, error: String(err) })
+      }
+    }
+    if (flaggedLocal.length) {
+      await sendEmail({
+        to: 'tejasvi.fast@gmail.com',
+        subject: `TechSahi: ${flaggedLocal.length} published article(s) need attention`,
+        html: flaggedLocal.map((l) => `<p>${l.replace(/</g, '&lt;')}</p>`).join('') + '<p>Admin → Posts → filter "Needs revision".</p>',
+        text: flaggedLocal.join('\n'),
+      })
+    }
+    logger.info('published articles audited (local model)', { checked: due.length, flagged: flaggedLocal })
+    return { checked: due.length, flagged: flaggedLocal }
+  }
 
   const fetchPage = pageCache()
   const flagged: string[] = []

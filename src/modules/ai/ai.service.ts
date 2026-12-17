@@ -160,6 +160,10 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     ? `ARTICLE ANGLE (stay on this; it's what readers are searching for right now):\n${input.angle}`
     : undefined
   const contentModel = input.contentModel // undefined → provider default
+  // Research, fact-check and checklist run on the free local model when it's the default;
+  // the writing can use another provider (WRITER_PROVIDER, e.g. Claude Haiku).
+  const writer = input.provider ?? (env.WRITER_PROVIDER || env.DEFAULT_AI_PROVIDER)
+  const checker = env.DEFAULT_AI_PROVIDER === 'local' ? ('local' as const) : input.provider
 
   // Validate the category up front so we fail before spending tokens.
   const category = await prisma.category.findUnique({
@@ -185,7 +189,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     const seedSources = [...(input.seedSources ?? []), ...(await campaignItemSources(input.campaignItemId))]
     const researchArgs = { topic: input.topic, ...(input.angle ? { angle: input.angle } : {}), seedSources }
     const research =
-      (input.provider ?? env.DEFAULT_AI_PROVIDER) === 'local'
+      env.DEFAULT_AI_PROVIDER === 'local'
         ? await researchTopicLocal(researchArgs)
         : await researchTopic(researchArgs)
     usage.addCost(research.cost)
@@ -212,7 +216,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     // ── Step 1: Outline (cheap model) ────────────────────────
     const outlineRes = usage.record(
       await generate({
-        provider: input.provider,
+        provider: writer,
         system: `${OUTLINE_SYSTEM}\n\n${dateContext()}`,
         messages: outlinePrompt(input.topic, input.angle, {
           articleType: sheet.articleType,
@@ -238,7 +242,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     // ── Step 2: Intro + sections (parallel) ──────────────────
     const [introRes, ...sectionResults] = await Promise.all([
       generate({
-        provider: input.provider,
+        provider: writer,
         model: contentModel,
         system,
         messages: introPrompt(input.topic, outline.h1),
@@ -247,7 +251,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
       }),
       ...outline.sections.map((section) =>
         generate({
-          provider: input.provider,
+          provider: writer,
           model: contentModel,
           system,
           messages: sectionPrompt({
@@ -271,7 +275,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     if (outline.faqs?.length) {
       const faqRes = usage.record(
         await generate({
-          provider: input.provider,
+          provider: writer,
           model: contentModel,
           system,
           messages: faqPrompt(input.topic, outline.faqs.slice(0, 3)),
@@ -311,7 +315,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     // Paid checks (fact-check pass + checklist) only with AUTO_REVIEW; otherwise the editor
     // runs them from admin ("Run review") so generation never spends extra credit.
     const scores = env.AUTO_REVIEW
-      ? await scoreEditorial(input.topic, content, factSheet, (r) => usage.record(r), input.provider)
+      ? await scoreEditorial(input.topic, content, factSheet, (r) => usage.record(r), checker)
       : null
     const review = await reviewArticle({
       paidChecks: env.AUTO_REVIEW,
@@ -335,7 +339,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     // ── Step 4: SEO metadata ─────────────────────────────────
     const seoRes = usage.record(
       await generate({
-        provider: input.provider,
+        provider: writer,
         system: `${SEO_SYSTEM}\n\n${dateContext()}`,
         messages: seoPrompt(input.topic, content),
         maxTokens: 500,
@@ -523,7 +527,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         data: {
           cronJobId: input.cronJobId ?? null,
           status: err instanceof GenerationStoppedError ? err.stage.toUpperCase() : 'FAILED',
-          provider: input.provider ?? 'anthropic',
+          provider: writer,
           model: input.contentModel ?? 'unknown',
           promptTokens: usage.promptTokens,
           completionTokens: usage.completionTokens,

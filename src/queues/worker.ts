@@ -77,7 +77,7 @@ async function processGeneratePost(
     // Scheduled work (cron, campaigns) never spends paid API credit while the local model is
     // the default: only an editor's manual generation may pick a paid provider.
     ...(env.DEFAULT_AI_PROVIDER === 'local' && job.data.source !== 'manual'
-      ? { provider: 'local' as const }
+      ? { provider: env.WRITER_PROVIDER || ('local' as const) }
       : job.data.provider
         ? { provider: job.data.provider }
         : {}),

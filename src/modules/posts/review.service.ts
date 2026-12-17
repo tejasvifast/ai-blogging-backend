@@ -39,7 +39,7 @@ const latestResearch = (postId: string) =>
   })
 
 /** Re-run the full editorial review on the post's current content. */
-export async function rerunReview(postId: string, actor: Actor) {
+export async function rerunReview(postId: string, actor: Actor, decidedBy: 'gate' | 'recheck' = 'gate') {
   const post = await prisma.post.findUnique({
     where: { id: postId },
     select: { id: true, title: true, content: true, isAIGenerated: true },
@@ -63,7 +63,7 @@ export async function rerunReview(postId: string, actor: Actor) {
     data: {
       postId,
       status: result.status,
-      decidedBy: 'gate',
+      decidedBy,
       reasons: result.reasons,
       claims: {
         summary: { ...result.summary },

@@ -46,7 +46,17 @@ export async function registerMaintenanceSchedules(): Promise<void> {
   )
   // The post-publication re-check is manual (Admin → Scheduler → run now); remove the
   // daily schedule earlier deploys registered.
-  await schedulerQueue.removeJobScheduler(JOB_RECHECK_PUBLISHED)
+  // Free with the local model: audit 3 live articles nightly at 05:00 IST (after the daily
+  // writing run). With a paid provider it stays manual (Admin → Scheduler).
+  if (env.DEFAULT_AI_PROVIDER === 'local') {
+    await schedulerQueue.upsertJobScheduler(
+      JOB_RECHECK_PUBLISHED,
+      { pattern: '0 5 * * *', tz: 'Asia/Kolkata' },
+      { name: JOB_RECHECK_PUBLISHED, opts: { attempts: 1 } },
+    )
+  } else {
+    await schedulerQueue.removeJobScheduler(JOB_RECHECK_PUBLISHED)
+  }
   // Night run (01:30 IST) so CPU inference doesn't slow the site for readers.
   if (env.DAILY_LOCAL_ARTICLE) {
     await schedulerQueue.upsertJobScheduler(
@@ -58,6 +68,6 @@ export async function registerMaintenanceSchedules(): Promise<void> {
     await schedulerQueue.removeJobScheduler(JOB_DAILY_LOCAL_ARTICLE)
   }
   logger.info(
-    'maintenance schedules registered (publish-scheduled: */5m, cleanup-drafts: 3AM, recheck-published: manual)',
+    'maintenance schedules registered (publish-scheduled: */5m, cleanup-drafts: 3AM, recheck-published: ' + (env.DEFAULT_AI_PROVIDER === 'local' ? '05:00 IST local audit)' : 'manual)'),
   )
 }

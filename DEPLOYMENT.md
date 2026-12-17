@@ -181,6 +181,24 @@ If the VM is lost:
   Site response stayed at 4–12 ms during generation, and about 4 GB of RAM stays free with the 9B loaded.
 - **Expected run:** about 60–90 minutes per article, one a day.
 
+### Hybrid writing (Dec 17)
+- **Free (local model):** research, fact extraction, the fact-check pass and the editorial checklist.
+- **Paid:** only the article text (outline, sections, FAQ, SEO), written by **Claude Haiku 4.5**
+  (`WRITER_PROVIDER=anthropic`, `DEFAULT_AI_MODEL`). Claude runs only after research passes.
+- **If the API balance is empty:** the run stops (no retry, no silent switch to the local writer) and
+  emails the editor.
+- **Volume:** `DAILY_ARTICLES=2` drafts per night (allowed 1–5). Each draft still has to pass research
+  and review. Failed topics are skipped for the next one (up to 4 extra). No new article starts after 4 hours,
+  and two topics with the same search intent are never written on the same day. You get one summary email.
+- **Nightly audit (free, local):** at 05:00 IST, `recheck-published` runs the full review on 3 live articles:
+  - every figure is checked against its cited page;
+  - a fact check runs against excerpts from those pages (or against the stored research);
+  - the editorial checklist runs.
+
+  The audit picks the articles checked longest ago, most-read first. Problems set NEEDS_REVISION and trigger
+  an email; nothing is unpublished, and the "Updated" date doesn't change.
+- **Writer:** set `WRITER_PROVIDER=` (empty) to go back to fully local writing.
+
 ### Settings
 Production overrides in `../oracle-deploy/server/deploy.sh`:
 - `DEFAULT_AI_PROVIDER=local`, `LOCAL_AI_MODEL`, `LOCAL_AI_HELPER_MODEL`;

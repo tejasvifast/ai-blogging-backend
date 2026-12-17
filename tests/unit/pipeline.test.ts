@@ -26,6 +26,7 @@ jest.mock('../../src/modules/ai/research', () => ({
   ...jest.requireActual('../../src/modules/ai/research'),
   researchTopic: jest.fn(),
 }))
+jest.mock('../../src/modules/ai/research.local', () => ({ researchTopicLocal: jest.fn() }))
 jest.mock('../../src/modules/ai/image.service', () => ({ findCoverImage: jest.fn(async () => null) }))
 jest.mock('../../src/modules/ai/links', () => ({
   ...jest.requireActual('../../src/modules/ai/links'),
@@ -41,6 +42,7 @@ import { env } from '../../src/config/env'
 import { generate } from '../../src/modules/ai/providers'
 import { researchTopic, type FactSheet } from '../../src/modules/ai/research'
 import { generateArticle } from '../../src/modules/ai/ai.service'
+import { researchTopicLocal } from '../../src/modules/ai/research.local'
 
 const NIST = 'https://www.nist.gov/news-events/news/2024/08/fips'
 const NCSC = 'https://www.ncsc.gov.uk/guidance/pqc-migration-timelines'
@@ -149,6 +151,26 @@ describe('publishing workflow', () => {
     ;(researchTopic as jest.Mock).mockResolvedValue({ ...researched, sheet: null, unavailableReason: 'too few facts' })
     scriptModel()
     await expect(run()).rejects.toMatchObject({ name: 'GenerationStoppedError', retryable: false })
+  })
+
+  it('hybrid: free local research and checks, Claude writes (WRITER_PROVIDER)', async () => {
+    const e = env as { DEFAULT_AI_PROVIDER: string; WRITER_PROVIDER: string }
+    const saved = { d: e.DEFAULT_AI_PROVIDER, w: e.WRITER_PROVIDER }
+    Object.assign(e, { DEFAULT_AI_PROVIDER: 'local', WRITER_PROVIDER: 'anthropic' })
+    ;(researchTopicLocal as jest.Mock).mockResolvedValue(researched)
+    try {
+      scriptModel()
+      await run()
+      expect(researchTopicLocal).toHaveBeenCalled()
+      expect(researchTopic).not.toHaveBeenCalled()
+      const calls = (generate as jest.Mock).mock.calls.map((c) => ({ provider: c[0].provider, system: String(c[0].system ?? '') }))
+      expect(calls.find((c) => c.system.includes('SEO content strategist'))?.provider).toBe('anthropic')
+      expect(calls.find((c) => c.system.includes('strict technology editor'))?.provider).toBe('local')
+      // Every call that isn't writing stays local (the fact-check pass runs only when claims exist).
+      expect(calls.filter((c) => c.system.includes('independent fact checker')).every((c) => c.provider === 'local')).toBe(true)
+    } finally {
+      Object.assign(e, { DEFAULT_AI_PROVIDER: saved.d, WRITER_PROVIDER: saved.w })
+    }
   })
 
   it('stops before writing when the topic duplicates an existing article', async () => {

@@ -59,11 +59,16 @@ const envSchema = z
     // Optional smaller model for extraction / the separate fact-check pass.
     LOCAL_AI_HELPER_MODEL: z.string().optional().default(''),
     LOCAL_AI_CTX: z.coerce.number().int().min(2048).max(65536).default(8192),
+    // Who writes the article text (outline, sections, FAQ, SEO). Empty = DEFAULT_AI_PROVIDER.
+    // e.g. anthropic → Claude (DEFAULT_AI_MODEL, Haiku) writes from the free local research.
+    WRITER_PROVIDER: z.enum(['', 'anthropic', 'openai', 'local']).default(''),
     // Daily ₹0 article at 01:30 IST with the local model (jobs/dailyLocalArticle.job.ts).
     DAILY_LOCAL_ARTICLE: z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
+    // Articles written per night (each must still pass research + review; drafts only).
+    DAILY_ARTICLES: z.coerce.number().int().min(1).max(5).default(2),
     LOCAL_AI_TIMEOUT_MS: z.coerce.number().int().min(60_000).default(30 * 60_000),
     DEFAULT_AI_MODEL: z.string().default('claude-haiku-4-5-20251001'),
     // Research (web search + reading sources) and the fact-check pass. Haiku keeps the API

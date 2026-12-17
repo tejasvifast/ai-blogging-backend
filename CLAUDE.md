@@ -117,6 +117,13 @@ facts/sources/testing/experience, cite sources inline + a Sources section, and p
 6. **Saving:** the post is saved with `reviewStatus` and an `ArticleReview` row (reasons, claims,
    research).
 
+**Production setup (Dec 17):**
+- Research, the fact check and the checklist run on the free local model (Ollama Qwen3.5 on the VM,
+  `ai/research.local.ts`, `providers/local.provider.ts`). Claude Haiku writes the text
+  (`WRITER_PROVIDER=anthropic`). See `DEPLOYMENT.md` → Local AI.
+- The daily job is `daily-local-article`, 01:30 IST.
+- The local provider never falls back to a paid API, and scheduled jobs use `WRITER_PROVIDER`.
+
 **Approval and publishing:**
 - With `REQUIRE_EDITOR_APPROVAL=true` (default), nothing AI-generated goes live without
   `POST /admin/posts/:id/approve`. Admin UI: Edit post → Editorial review → Approve & publish.

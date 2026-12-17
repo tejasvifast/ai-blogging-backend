@@ -7,8 +7,7 @@ import {
   pageCache,
   summariseClaims,
   verifyClaims,
-  type VerifiedClaim,
-} from './factcheck'
+  type VerifiedClaim, type FetchPage } from './factcheck'
 import { FACTCHECK_SYSTEM, factCheckPrompt } from './prompts/factcheck.prompt'
 import { EDITORIAL_SYSTEM, editorialPrompt } from './prompts/editorial.prompt'
 import { generate } from './providers'
@@ -42,14 +41,32 @@ const MAX_FACTCHECK_CLAIMS = 40
 const VERDICTS = new Set(['supported', 'overstated', 'unsupported'])
 
 /** Separate fact-check pass on the research model. Null if unusable (the review then needs a human). */
+/**
+ * Evidence for posts without stored research (older articles): for each claim, the text
+ * around its figure on the page it cites, taken from pages we downloaded ourselves.
+ */
+async function evidenceFromPages(claims: VerifiedClaim[], fetchPage: FetchPage): Promise<string> {
+  const lines: string[] = []
+  for (const c of claims.slice(0, MAX_FACTCHECK_CLAIMS)) {
+    for (const url of c.urls.slice(0, 1)) {
+      const page = await fetchPage(url)
+      if (page.status !== 'ok') continue
+      const fig = c.figures.find((f) => page.text.includes(f)) ?? c.figures[0] ?? ''
+      const at = fig ? Math.max(0, page.text.indexOf(fig) - 250) : 0
+      lines.push(`- ${url}: "…${page.text.slice(at, at + 500)}…"`)
+    }
+  }
+  return lines.join('\n')
+}
+
 async function runFactCheck(
   topic: string,
   claims: VerifiedClaim[],
-  sheet: FactSheet | null,
+  evidence: string | null,
   onUsage?: (r: GenerateResult) => void,
 ): Promise<FactCheckFinding[] | null> {
   if (!claims.length) return []
-  if (!sheet) return null
+  if (!evidence) return null
   try {
     // A separate call with its own role; on the local setup the helper model if one is set.
     const local = env.DEFAULT_AI_PROVIDER === 'local'
@@ -61,9 +78,7 @@ async function runFactCheck(
       messages: factCheckPrompt({
         topic,
         claims: claims.slice(0, MAX_FACTCHECK_CLAIMS),
-        evidence: sheet.facts
-          .map((f) => `- ${f.claim} — ${f.source}${f.evidence ? `\n  quote: "${f.evidence}"` : ''}`)
-          .join('\n'),
+        evidence,
       }),
       maxTokens: 8000,
     })
@@ -146,12 +161,22 @@ export async function reviewArticle(args: {
     ...(args.expectedH2s ? { expectedH2s: args.expectedH2s } : {}),
   })
   const unattributedBenchmarks = checkBenchmarks(args.content)
-  const claims = await verifyClaims(extractClaims(args.content), pageCache(args.pageTexts))
+  const fetchPage = pageCache(args.pageTexts)
+  const claims = await verifyClaims(extractClaims(args.content), fetchPage)
   const paid = args.paidChecks !== false
+  // Evidence: the research facts, or — for older posts without stored research, on the free
+  // local model — excerpts from the cited pages themselves.
+  const evidence = args.sheet
+    ? args.sheet.facts
+        .map((f) => `- ${f.claim} — ${f.source}${f.evidence ? `\n  quote: "${f.evidence}"` : ''}`)
+        .join('\n')
+    : env.DEFAULT_AI_PROVIDER === 'local'
+      ? await evidenceFromPages(claims, fetchPage)
+      : null
   const factCheck =
-    !paid || (!args.sheet && args.allowWithoutResearch)
+    !paid || (!evidence && args.allowWithoutResearch)
       ? []
-      : await runFactCheck(args.topic, claims, args.sheet, args.onUsage)
+      : await runFactCheck(args.topic, claims, evidence, args.onUsage)
   const decision = decideReview({
     report,
     scores: args.scores,
