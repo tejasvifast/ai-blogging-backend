@@ -24,6 +24,11 @@
 14. Never degrade Core Web Vitals without a justified, approved reason.
 15. Never reduce existing functionality without explicit justification.
 16. Never manipulate the quality score. A worse site must get a worse score.
+17. **Accuracy priorities (Dec 22, 2026)**, enforced in topic selection, the writer prompts and the review:
+    - **Accuracy over impressive statistics.** Leave out a number rather than overstate it. Keep "up to", ranges and conditions as the source states them.
+    - **Primary sources over unsupported secondary claims.** Cite the official or original page first. A company's figures about its own product are attributed claims ("OpenAI says…"), never independent results.
+    - **Verifiable examples and transparent benchmark methodology.** Examples come from the sources or are clearly generic, with no made-up names or results. A benchmark needs who ran it, on what and how, or it stays out.
+    - **No invented model capabilities or company case studies.** Capabilities are described only as sources state them. Vendor customer stories, case studies, listicles, editorials and teasers are not article topics.
 
 ## 2. Research, review and approval (every article)
 

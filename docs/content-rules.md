@@ -306,3 +306,8 @@ Our goal is to build a trusted technology publication, not a website filled with
   - change "Updated" only for substantive changes;
   - keep the record in `ArticleReview`;
   - FAIL pages carry no ads.
+
+## Accuracy priorities (Dec 22, 2026)
+Accuracy over impressive statistics; primary sources over unsupported secondary claims; verifiable
+examples and transparent benchmark methodology; no invented model capabilities or company case
+studies. Details: TECHSAHI_QUALITY_STANDARDS.md §1 rule 17.

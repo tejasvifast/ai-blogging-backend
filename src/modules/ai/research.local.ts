@@ -49,6 +49,8 @@ export interface FeedItem {
   url: string
   publishedAt: Date | null
   summary: string
+  /** RSS/Atom categories (e.g. OpenAI tags customer stories), used to skip non-news items. */
+  categories: string[]
   feed: Feed
 }
 
@@ -80,6 +82,10 @@ export function parseFeed(xml: string, feed: Feed): FeedItem[] {
         url: link.trim(),
         publishedAt: parsed && !Number.isNaN(parsed.getTime()) ? parsed : null,
         summary: decode(tag('description') || tag('summary') || tag('content')).slice(0, 600),
+        categories: [
+          ...[...b.matchAll(/<category[^>]*>([\s\S]*?)<\/category>/gi)].map((m) => decode(m[1]!)),
+          ...[...b.matchAll(/<category[^>]*term="([^"]+)"/gi)].map((m) => m[1]!),
+        ].filter(Boolean),
         feed,
       }
     })
@@ -121,17 +127,37 @@ const host = (u: string) => {
 }
 
 /**
- * Group recent feed items into stories, drop ones TechSahi already covers, and rank:
- * independent coverage (distinct sites), an official source, and recency.
+ * Feed items that aren't useful TechSahi topics: philanthropy, ads/marketing tips, promos,
+ * and company case studies / customer stories / listicles (a vendor's own success story or
+ * tips roundup can't be checked independently — TECHSAHI_QUALITY_STANDARDS.md §1).
  */
-/** Feed items that aren't useful TechSahi topics: philanthropy, ads/marketing tips, promos. */
 const NOT_A_TOPIC =
-  /google\.org|\bgoogle ads\b|ads campaign|lead (volume|quality)|marketing|advertis|philanthrop|donat|grant(s)? to|charity|nonprofit|scholarship|holiday|gift guide|deal(s)?\b|% off|through (january|february|march|april|may|june|july|august|september|october|november|december) \d|year in review|customer stor|case study|webinar|podcast|episode/i
+  /google\.org|\bgoogle ads\b|ads campaign|lead (volume|quality)|marketing|advertis|philanthrop|donat|grant(s)? to|charity|nonprofit|scholarship|holiday|gift guide|deal(s)?\b|% off|through (january|february|march|april|may|june|july|august|september|october|november|december) \d|year in review|customer[- ]stor|case[- ]stud|success[- ]stor|testimonial|webinar|podcast|episode|^\d+ (of our|tips|ways|things|prompts|reasons)\b|tips and (prompts|tricks)|most helpful|round-?up|our favou?rite|^\[?(editorial|opinion)\b|\bop-ed\b|\bteaser\b/i
+/** URL paths of customer stories and case studies (the title often doesn't say so). */
+const NOT_A_TOPIC_PATH = /\/(customer-stories|customers?|case-stud(y|ies)|success-stories)\//i
 
+export function isNonTopic(item: Pick<FeedItem, 'title' | 'url' | 'categories'>): boolean {
+  let path = ''
+  try {
+    path = new URL(item.url).pathname
+  } catch {
+    // not a URL: title/categories decide
+  }
+  return (
+    NOT_A_TOPIC.test(item.title) ||
+    item.categories.some((c) => NOT_A_TOPIC.test(c)) ||
+    NOT_A_TOPIC_PATH.test(path)
+  )
+}
+
+/**
+ * Group recent feed items into stories, drop ones TechSahi already covers, and rank:
+ * independent coverage (distinct sites) first, then an official source, then recency.
+ */
 export function rankTopics(items: FeedItem[], existingTitles: string[], now = new Date(), maxAgeDays = 4): TopicCandidate[] {
   const recent = items
     .filter((i) => !i.publishedAt || now.getTime() - i.publishedAt.getTime() < maxAgeDays * 864e5)
-    .filter((i) => !NOT_A_TOPIC.test(i.title))
+    .filter((i) => !isNonTopic(i))
   const groups: FeedItem[][] = []
   for (const item of recent) {
     const g = groups.find((grp) => grp.some((x) => isNearDuplicate(x.title, item.title, 0.3)))
@@ -151,7 +177,7 @@ export function rankTopics(items: FeedItem[], existingTitles: string[], now = ne
         items: g,
         domains,
         official,
-        score: domains * 3 + (official ? 4 : 0) + Math.max(0, maxAgeDays - ageDays),
+        score: domains * 5 + (official ? 2 : 0) + Math.max(0, maxAgeDays - ageDays),
       }
     })
     .filter((c) => !existingTitles.some((t) => isNearDuplicate(c.title, t, 0.5)))
@@ -208,8 +234,11 @@ ${text}
 
 List the specific, verifiable facts in the SOURCE TEXT that matter for an article on the topic.
 For each fact copy an exact quote (8–30 words) from the source text that states it — character for character.
+Any performance, speed, accuracy, cost or efficiency comparison ("40% fewer steps", "2x faster", "scores 90% on X") is kind "benchmark": add "benchmark" with who measured it, "vendor" if the company measured its own product (otherwise "independent" or "academic"), and the environment and method — only as the source text states them; leave a field "" when it doesn't.
+Write a company's claims about its own product as claims ("OpenAI says …"), not as facts.
 Never add anything not in the source text. Reply with ONLY JSON:
-{"facts":[{"claim":"…","evidence":"exact quote","kind":"spec"|"price"|"benchmark"|"statistic"|"date"|"event"|"general","date":""}]}`
+{"facts":[{"claim":"…","evidence":"exact quote","kind":"spec"|"price"|"benchmark"|"statistic"|"date"|"event"|"general","date":"","benchmark":{"who":"","independence":"vendor"|"independent"|"academic","environment":"","method":""}}]}
+Omit "benchmark" unless kind is "benchmark".`
 }
 
 function briefPrompt(topic: string, facts: string): string {

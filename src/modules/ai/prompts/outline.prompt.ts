@@ -41,7 +41,7 @@ ${research ? `\n${research.factSheet}\n` : ''}
 Requirements:
 - H1: specific, accurate and benefit-driven, under 60 characters. No clickbait or promises the article can't keep.
 - ${SECTIONS_BY_TYPE[type]} H2 sections in a logical order that fully answers what the reader searched for. No "Introduction" section. The last H2 is a short conclusion, verdict or next step (e.g. "Which one should you buy?", "What to do next").
-- Plan sections around what the research supports, including limitations, trade-offs and common misconceptions where relevant.
+- Plan sections around what the research supports, including limitations, trade-offs and common misconceptions where relevant. No section may need facts the research doesn't contain — no "real-world examples", "case study" or "how companies use it" sections unless the research documents them.
 - H3s only where a section genuinely has distinct parts (0 to 2 per H2; use [] otherwise). For a "best X" topic, use one H3 per product, at most 5 products, and only products the research shows are real and current.
 - Product/buying guides: start with a quick comparison ("At a glance") section with approximate India prices and where each is sold, and include a short "How we chose" note (research-based, no hands-on testing).
 - Plan at least one practical element: a worked example, a checklist, commands/code, or a "when not to use" list.

@@ -173,6 +173,20 @@ describe('publishing workflow', () => {
     }
   })
 
+  it('re-asks once when the outline JSON is malformed, then writes the article', async () => {
+    scriptModel()
+    const scripted = (generate as jest.Mock).getMockImplementation()!
+    let outlineCalls = 0
+    ;(generate as jest.Mock).mockImplementation(async (req: { system?: string }) => {
+      if (String(req.system ?? '').includes('SEO content strategist') && ++outlineCalls === 1) {
+        return { text: '{"h1": "Post-Quantum "Crypto"", "sections": [', provider: 'anthropic', model: 'test-model', usage }
+      }
+      return scripted(req)
+    })
+    await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
+    expect(outlineCalls).toBe(2)
+  })
+
   it('stops before writing when the topic duplicates an existing article', async () => {
     ;(prisma.post.findMany as jest.Mock).mockResolvedValueOnce([{ slug: 'pqc', title: 'Post-quantum cryptography' }])
     scriptModel()

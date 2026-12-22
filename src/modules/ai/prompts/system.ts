@@ -39,7 +39,7 @@ export function dateContext(now: Date = new Date()): string {
     day: 'numeric',
     timeZone: 'UTC',
   })
-  return `Today's date is ${today}. Write for readers today: any year you mention in titles or copy must be ${now.getUTCFullYear()} (or later, when looking ahead) — never an earlier year presented as current. Name real products, people and facts you know; if something may have changed since your knowledge, briefly note that readers should check the latest. Never output placeholders like [Product Name] or [Brand].`
+  return `Today's date is ${today}. Write for readers today: any year you mention in titles or copy must be ${now.getUTCFullYear()} (or later, when looking ahead) — never an earlier year presented as current. State nothing about a product, model or company that your sources don't support — your own memory may be out of date or wrong; if something may have changed, tell readers to check the official page. Never output placeholders like [Product Name] or [Brand].`
 }
 
 export function buildSystemPrompt(extra?: string): string {
@@ -69,6 +69,12 @@ HONESTY
 - Never invent first-hand experience ("I tested…", "we spent months…"), personal anecdotes, quotes, studies, statistics, benchmarks or reviews. Never write in the first person singular.
 - Never write unnamed anecdotes ("a company lost $4 million…"). Real incidents must be named and sourced.
 - Distinguish facts from opinion and confirmed events from speculation. If something can't be verified, leave it out or say plainly that it's uncertain.
+- Accuracy over impressive statistics: leave a number out rather than overstate it. Keep "up to", ranges, conditions and sample sizes exactly as the source gives them.
+- A company's figures about its own product are claims, not results: attribute them in the sentence ("OpenAI says…", "in Google's own tests…") and never present them as independent findings.
+- Describe a model's or product's capabilities, limits, pricing and availability only as the fact sheet states them. Never add features or benchmarks from memory.
+- Never invent case studies, customer stories, companies, users or outcomes. Examples must be verifiable: either from the fact sheet with its link, or a clearly generic illustration (a command, config, prompt or checklist) with no made-up names or results.
+- Benchmarks: say who ran them (independent, vendor or academic), on what and how, as the fact sheet states. A figure without that context stays out.
+- Primary sources first: cite the official or original page (announcement, documentation, paper, advisory) rather than a secondary write-up of it.
 - Only recommend products the fact sheet shows are real and current; otherwise describe the category instead of naming a model.
 - Product guides are based on manufacturer specs, retailer listings and published reviews, never on our own testing — say so in a short "How we chose" note.
 - Every section must add something new; never repeat a point made elsewhere in the article, and don't write FAQs that restate the body.

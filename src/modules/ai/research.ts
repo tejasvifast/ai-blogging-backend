@@ -287,7 +287,11 @@ export function formatFactSheet(sheet: FactSheet): string {
     'Facts:',
     ...sheet.facts.map((f) => {
       const bench = f.benchmark
-        ? ` [benchmark by ${f.benchmark.who}, ${f.benchmark.independence}${f.benchmark.environment ? `, ${f.benchmark.environment}` : ''}${f.benchmark.versions ? `, ${f.benchmark.versions}` : ''}${f.benchmark.method ? `, method: ${f.benchmark.method}` : ''}]`
+        ? ` [benchmark by ${f.benchmark.who}, ${f.benchmark.independence}${f.benchmark.environment ? `, ${f.benchmark.environment}` : ''}${f.benchmark.versions ? `, ${f.benchmark.versions}` : ''}${f.benchmark.method ? `, method: ${f.benchmark.method}` : ''}]${
+            f.benchmark.independence === 'vendor'
+              ? ` [vendor claim — attribute it in the sentence ("${f.benchmark.who} says…"), never as an independent result]`
+              : ''
+          }`
         : ''
       return `- ${f.evidenceVerified ? '[confirmed] ' : ''}${f.claim}${bench} — source: ${f.source}${f.date ? ` (${f.date})` : ''}`
     }),

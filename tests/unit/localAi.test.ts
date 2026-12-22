@@ -68,6 +68,46 @@ describe('feed research', () => {
     expect(ranked[0]!.title).toMatch(/Gemini 4/)
     expect(rankTopics(items, ['Gemini 4 launches for developers'], now).every((c) => !/Gemini/.test(c.title))).toBe(true)
   })
+
+  it('skips customer stories, case studies and listicles (by URL, category or title)', () => {
+    const openai: Feed = { name: 'OpenAI', url: 'https://openai.com/news/rss.xml', category: 'technology', official: true }
+    const item = (title: string, link: string, category = '') =>
+      `<item><title>${title}</title><link>${link}</link><pubDate>Mon, 21 Dec 2026 06:00:00 GMT</pubDate>${category ? `<category><![CDATA[${category}]]></category>` : ''}</item>`
+    const xml = `<rss><channel>
+      ${item('Hebbia gets the right answer in 40% fewer steps with GPT-6.3', 'https://openai.com/business/customer-stories/hebbia-gpt-6-3-astra', 'Startup')}
+      ${item('How Acme ships faster with Codex', 'https://openai.com/index/acme', 'Customer Stories')}
+      ${item('70 of our most helpful tips and prompts of 2026', 'https://openai.com/index/tips')}
+      ${item('[Editorial] Trust: The Foundation of a True AI Companion', 'https://openai.com/index/trust')}
+      ${item('Highlights from Git 2.98', 'https://openai.com/index/git-2-98')}
+    </channel></rss>`
+    const items = parseFeed(xml, openai)
+    expect(items[1]!.categories).toEqual(['Customer Stories'])
+    const titles = rankTopics(items, [], new Date('2026-12-22T00:00:00Z')).map((c) => c.title)
+    expect(titles).toEqual(['Highlights from Git 2.98'])
+  })
+
+  it('ranks a story covered by two publishers above a single official post', () => {
+    const vendor: Feed = { name: 'Vendor', url: 'https://vendor.example/rss', category: 'technology', official: true }
+    const at = 'Mon, 21 Dec 2026 06:00:00 GMT'
+    const one = parseFeed(`<rss><item><title>Vendor launches Widget Pro cloud service</title><link>https://vendor.example/widget</link><pubDate>${at}</pubDate></item></rss>`, vendor)
+    const two = [
+      ...parseFeed(`<rss><item><title>Kernel 7.2 released with new scheduler</title><link>https://ars.example/kernel</link><pubDate>${at}</pubDate></item></rss>`, press),
+      ...parseFeed(`<rss><item><title>Kernel 7.2 released with a new scheduler</title><link>https://verge.example/kernel</link><pubDate>${at}</pubDate></item></rss>`, { ...press, url: 'https://verge.example/rss' }),
+    ]
+    const ranked = rankTopics([...one, ...two], [], new Date('2026-12-22T00:00:00Z'))
+    expect(ranked[0]!.title).toMatch(/Kernel 7\.2/)
+  })
+})
+
+describe('writer rules (accuracy priorities)', () => {
+  it('forbids invented capabilities and case studies, and requires vendor figures to be attributed', async () => {
+    const { buildSystemPrompt } = await import('../../src/modules/ai/prompts/system')
+    const p = buildSystemPrompt()
+    expect(p).not.toMatch(/facts you know/)
+    expect(p).toMatch(/Never invent case studies, customer stories/)
+    expect(p).toMatch(/own product are claims, not results/)
+    expect(p).toMatch(/Primary sources first/)
+  })
 })
 
 describe('relatedLinks', () => {

@@ -14,7 +14,7 @@ import {
 } from './links'
 import { toSlug, readingTimeMinutes, deriveExcerpt, isNearDuplicate } from '../../utils/text'
 import { generate } from './providers'
-import type { AIProviderName, GenerateResult } from './providers/types'
+import type { AIProviderName, ChatMessage, GenerateResult } from './providers/types'
 import { estimateCost } from './cost'
 import { buildSystemPrompt, dateContext } from './prompts/system'
 import { OUTLINE_SYSTEM, outlinePrompt, type ArticleOutline } from './prompts/outline.prompt'
@@ -214,18 +214,30 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     const system = buildSystemPrompt([angleNote, factSheet].filter(Boolean).join('\n\n'))
 
     // ── Step 1: Outline (cheap model) ────────────────────────
-    const outlineRes = usage.record(
-      await generate({
+    const outlineMessages = outlinePrompt(input.topic, input.angle, {
+      articleType: sheet.articleType,
+      factSheet,
+    })
+    const askOutline = (messages: ChatMessage[]) =>
+      generate({
         provider: writer,
         system: `${OUTLINE_SYSTEM}\n\n${dateContext()}`,
-        messages: outlinePrompt(input.topic, input.angle, {
-          articleType: sheet.articleType,
-          factSheet,
-        }),
+        messages,
         maxTokens: 1500,
-      }),
-    )
-    const outline = extractJson<ArticleOutline>(outlineRes.text)
+      }).then((r) => usage.record(r))
+    const outlineRes = await askOutline(outlineMessages)
+    let outline: ArticleOutline
+    try {
+      outline = extractJson<ArticleOutline>(outlineRes.text)
+    } catch {
+      // One cheap re-ask for malformed JSON (an unescaped quote kills a whole topic otherwise).
+      const again = await askOutline([
+        ...outlineMessages,
+        { role: 'assistant', content: outlineRes.text },
+        { role: 'user', content: 'That reply was not valid JSON. Return only the JSON object, with any quotes inside strings escaped.' },
+      ])
+      outline = extractJson<ArticleOutline>(again.text)
+    }
     if (!outline.h1 || !Array.isArray(outline.sections) || outline.sections.length === 0) {
       throw new ServiceUnavailableError('AI returned an unusable outline')
     }
