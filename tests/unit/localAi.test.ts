@@ -1,6 +1,9 @@
 process.env.DEFAULT_AI_PROVIDER = 'local'
 process.env.ANTHROPIC_API_KEY = 'sk-ant-test-key-that-must-never-be-used'
 
+import { createServer, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { env } from '../../src/config/env'
 import { generate } from '../../src/modules/ai/providers'
 import { anthropicProvider } from '../../src/modules/ai/providers/anthropic.provider'
 import { parseFeed, rankTopics, type Feed } from '../../src/modules/ai/research.local'
@@ -9,31 +12,38 @@ const official: Feed = { name: 'Google', url: 'https://blog.google/rss/', catego
 const press: Feed = { name: 'Ars', url: 'https://ars.example/rss', category: 'technology', official: false }
 
 describe('local provider', () => {
-  const realFetch = global.fetch
-  afterEach(() => {
-    global.fetch = realFetch
-    jest.restoreAllMocks()
+  let server: Server
+  let reply: { status: number; body: string } = { status: 200, body: '{}' }
+  let lastBody = ''
+  beforeAll(async () => {
+    server = createServer((req, res) => {
+      let b = ''
+      req.on('data', (c) => (b += c))
+      req.on('end', () => {
+        lastBody = b
+        res.writeHead(reply.status, { 'content-type': 'application/json' })
+        res.end(reply.body)
+      })
+    })
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+    ;(env as { LOCAL_AI_URL: string }).LOCAL_AI_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
   })
+  afterAll(() => server.close())
 
-  it('calls Ollama on localhost with thinking off and strips <think> blocks', async () => {
-    const fetchMock = jest.fn(async () =>
-      new Response(
-        JSON.stringify({ model: 'qwen3.5:9b', message: { content: '<think>x</think>Hello' }, prompt_eval_count: 10, eval_count: 5, eval_duration: 2e9 }),
-        { status: 200 },
-      ),
-    )
-    global.fetch = fetchMock as unknown as typeof fetch
+  it('calls the local Ollama chat API with thinking off and strips <think> blocks', async () => {
+    reply = {
+      status: 200,
+      body: JSON.stringify({ model: 'qwen3.5:9b', message: { content: '<think>x</think>Hello' }, prompt_eval_count: 10, eval_count: 5, eval_duration: 2e9 }),
+    }
     const res = await generate({ messages: [{ role: 'user', content: 'hi' }] })
     expect(res).toMatchObject({ text: 'Hello', provider: 'local', usage: { totalTokens: 15 } })
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit]
-    expect(url).toBe('http://127.0.0.1:11434/api/chat')
-    expect(JSON.parse(String(init.body))).toMatchObject({ think: false, stream: false })
+    expect(JSON.parse(lastBody)).toMatchObject({ think: false, stream: false })
   })
 
-  it('never falls back to a paid API when the local model fails', async () => {
-    global.fetch = (async () => new Response('{"error":"model not found"}', { status: 404 })) as unknown as typeof fetch
+  it('never falls back to a paid API when the local model fails, and keeps the real cause', async () => {
+    reply = { status: 404, body: '{"error":"model not found"}' }
     const paid = jest.spyOn(anthropicProvider, 'generate')
-    await expect(generate({ messages: [{ role: 'user', content: 'hi' }] })).rejects.toThrow(/All AI providers failed/)
+    await expect(generate({ messages: [{ role: 'user', content: 'hi' }] })).rejects.toThrow(/All AI providers failed: .*model not found/)
     expect(paid).not.toHaveBeenCalled()
   })
 })

@@ -73,7 +73,8 @@ export async function generate(
     }
   }
 
-  throw new ServiceUnavailableError('All AI providers failed', {
+  const cause = lastError instanceof Error ? lastError.message : String(lastError)
+  throw new ServiceUnavailableError(`All AI providers failed: ${cause.slice(0, 300)}`, {
     cause: lastError instanceof Error ? lastError.message : String(lastError),
   })
 }

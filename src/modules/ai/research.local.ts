@@ -124,8 +124,14 @@ const host = (u: string) => {
  * Group recent feed items into stories, drop ones TechSahi already covers, and rank:
  * independent coverage (distinct sites), an official source, and recency.
  */
+/** Feed items that aren't useful TechSahi topics: philanthropy, ads/marketing tips, promos. */
+const NOT_A_TOPIC =
+  /google\.org|\bgoogle ads\b|ads campaign|lead (volume|quality)|marketing|advertis|philanthrop|donat|grant(s)? to|charity|nonprofit|scholarship|holiday|gift guide|deal(s)?\b|% off|through (january|february|march|april|may|june|july|august|september|october|november|december) \d|year in review|customer stor|case study|webinar|podcast|episode/i
+
 export function rankTopics(items: FeedItem[], existingTitles: string[], now = new Date(), maxAgeDays = 4): TopicCandidate[] {
-  const recent = items.filter((i) => !i.publishedAt || now.getTime() - i.publishedAt.getTime() < maxAgeDays * 864e5)
+  const recent = items
+    .filter((i) => !i.publishedAt || now.getTime() - i.publishedAt.getTime() < maxAgeDays * 864e5)
+    .filter((i) => !NOT_A_TOPIC.test(i.title))
   const groups: FeedItem[][] = []
   for (const item of recent) {
     const g = groups.find((grp) => grp.some((x) => isNearDuplicate(x.title, item.title, 0.3)))

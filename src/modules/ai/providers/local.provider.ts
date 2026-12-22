@@ -1,3 +1,4 @@
+import { request } from 'node:http'
 import { env } from '../../../config/env'
 import { logger } from '../../../config/logger'
 import { ServiceUnavailableError } from '../../../utils/errors'
@@ -22,6 +23,22 @@ interface OllamaChatResponse {
 /** Last call's speed, for GenerationLog metrics (tokens/s on this CPU). */
 export const localStats = { lastTokensPerSecond: 0, lastSeconds: 0 }
 
+/** POST JSON to the local endpoint with one overall timeout (no per-phase 5-minute limits). */
+function postJson(url: string, body: string, timeoutMs: number): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const req = request(url, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+      let text = ''
+      res.setEncoding('utf8')
+      res.on('data', (chunk: string) => (text += chunk))
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, text }))
+      res.on('error', reject)
+    })
+    req.setTimeout(timeoutMs, () => req.destroy(new Error(`timed out after ${Math.round(timeoutMs / 60000)} min`)))
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
 class LocalProvider implements AIProvider {
   readonly name = 'local' as const
   get defaultModel(): string {
@@ -38,31 +55,30 @@ class LocalProvider implements AIProvider {
       ...(params.system ? [{ role: 'system', content: params.system }] : []),
       ...params.messages.map((m) => ({ role: m.role, content: m.content })),
     ]
-    let res: Response
+    // node:http, not fetch: fetch (undici) gives up after 5 minutes without response headers,
+    // and a non-streaming local generation sends nothing until it's done.
+    const body = JSON.stringify({
+      model,
+      messages,
+      stream: false,
+      think: false,
+      options: {
+        num_ctx: env.LOCAL_AI_CTX,
+        num_predict: params.maxTokens ?? 2048,
+        ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+      },
+    })
+    let status = 0
+    let data: OllamaChatResponse
     try {
-      res = await fetch(`${env.LOCAL_AI_URL.replace(/\/$/, '')}/api/chat`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          model,
-          messages,
-          stream: false,
-          think: false,
-          options: {
-            num_ctx: env.LOCAL_AI_CTX,
-            num_predict: params.maxTokens ?? 2048,
-            ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
-          },
-        }),
-        // CPU inference is slow; one long section can take many minutes.
-        signal: AbortSignal.timeout(env.LOCAL_AI_TIMEOUT_MS),
-      })
+      const out = await postJson(`${env.LOCAL_AI_URL.replace(/\/$/, '')}/api/chat`, body, env.LOCAL_AI_TIMEOUT_MS)
+      status = out.status
+      data = JSON.parse(out.text || '{}') as OllamaChatResponse
     } catch (err) {
       throw new ServiceUnavailableError(`Local model unreachable at ${env.LOCAL_AI_URL}: ${String(err)}`)
     }
-    const data = (await res.json().catch(() => ({}))) as OllamaChatResponse
-    if (!res.ok || data.error) {
-      throw new ServiceUnavailableError(`Local model error (${res.status}): ${data.error ?? 'unknown'}`)
+    if (status >= 400 || data.error) {
+      throw new ServiceUnavailableError(`Local model error (${status}): ${data.error ?? 'unknown'}`)
     }
     const promptTokens = data.prompt_eval_count ?? 0
     const completionTokens = data.eval_count ?? 0
