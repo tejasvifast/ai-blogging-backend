@@ -38,6 +38,13 @@ describe('extractClaims', () => {
     expect(claims[1]!.urls).toEqual([]) // unsourced list item
   })
 
+  it('treats counts and dates as claims ("63 languages", "3,000 cells", "December 9, 2026")', () => {
+    const claims = extractClaims(
+      `Meet translates speech across 63 languages ([Google](${NIST})). Sheets fills up to 3,000 cells. It launched on December 9, 2026. It took 10 years.`,
+    )
+    expect(claims[0]!.figures.sort()).toEqual(['2026', '3000', '63'])
+  })
+
   it('ignores numbers inside link URLs', () => {
     expect(extractClaims(`See [the docs](https://example.com/v2/page-2024-99%).`)).toEqual([])
   })

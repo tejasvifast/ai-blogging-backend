@@ -104,7 +104,11 @@ function scriptModel(s: Script = {}) {
     if (system.includes('SEO content strategist'))
       return reply(JSON.stringify({ h1: 'Post-Quantum Crypto Explained', sections: [{ h2: 'What changed', h3s: [] }, { h2: 'What to do next', h3s: [] }], faqs: [] }))
     if (system.includes('strict technology editor')) return reply(JSON.stringify(s.scores ?? goodScores))
-    if (system.includes('independent fact checker')) return reply(JSON.stringify({ findings: s.factCheck ?? [] }))
+    if (system.includes('independent fact checker')) {
+      // Default: a verdict for every listed claim, as a working fact checker returns.
+      const listed = [...prompt.matchAll(/^\d+\. (.+?)(?: {2}\[cites:.*)?$/gm)].map((m) => m[1]!)
+      return reply(JSON.stringify({ findings: s.factCheck ?? listed.map((claim) => ({ claim, verdict: 'supported', why: 'in evidence' })) }))
+    }
     if (system.includes('SEO specialist'))
       return reply(JSON.stringify({ metaTitle: 'Post-Quantum Crypto Explained', metaDescription: 'What changed and what to do next.', keywords: ['pqc'], excerpt: 'What changed.' }))
     const h2 = prompt.match(/^## (.+)$/m)?.[1]

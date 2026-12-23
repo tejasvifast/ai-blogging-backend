@@ -100,6 +100,11 @@ describe('decideReview', () => {
     expect(review({ factCheck: null }).reasons.join()).toMatch(/fact-check pass unavailable/)
     expect(review({ factCheck: [{ claim: 'x', verdict: 'overstated', why: 'vendor claim' }] }).status).toBe('NEEDS_REVISION')
   })
+  it('never passes when nothing could be checked, or accuracy is only borderline', () => {
+    expect(review({ claims: [] }).reasons.join()).toMatch(/no checkable claims/)
+    expect(review({ claims: [] }).status).toBe('NEEDS_REVISION')
+    expect(review({ scores: { ...good, accuracy: 3 } }).reasons.join()).toMatch(/accuracy 3\/5/)
+  })
   it('flags a mostly unreadable source set for manual checking', () => {
     const claims = [...verified, { text: 'a 10%', verdict: 'unverifiable' as const }, { text: 'b 20%', verdict: 'unverifiable' as const }]
     expect(review({ claims }).reasons.join()).toMatch(/couldn't be read/)

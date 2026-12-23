@@ -189,6 +189,8 @@ export type ReviewDecision = 'PASS' | 'NEEDS_REVISION' | 'FAIL'
 
 /** Lowest acceptable editorial-checklist score (1–5 scale). */
 export const MIN_EDITORIAL_SCORE = 3
+/** Accuracy comes first (standards §1 rule 17): a PASS needs at least 4/5 for it. */
+export const MIN_ACCURACY_SCORE = 4
 export const MAX_UNSUPPORTED_CLAIMS = 2
 /** Above this share of claims whose sources couldn't be read, a human must check them. */
 export const MAX_UNVERIFIABLE_SHARE = 0.2
@@ -242,6 +244,8 @@ export function decideReview(args: {
 
   const reasons = report.softFailures.filter((r) => !/possible fabricated citations/.test(r))
   const count = (v: ClaimVerdictLike['verdict']) => claims.filter((c) => c.verdict === v).length
+  // Nothing checkable found: the checks had nothing to verify, which is not the same as verified.
+  if (!claims.length) reasons.push('no checkable claims found — a human must verify the facts')
   if (notFound.length)
     reasons.push(`${notFound.length} claim(s) with figures not found on the cited page`)
   if (count('unsourced')) reasons.push(`${count('unsourced')} claim(s) without a source link`)
@@ -274,6 +278,8 @@ export function decideReview(args: {
     ).filter((k) => !(scores[k] >= MIN_EDITORIAL_SCORE))
     if (low.length)
       reasons.push(`editorial checklist below ${MIN_EDITORIAL_SCORE}/5: ${low.join(', ')}`)
+    else if (!(scores.accuracy >= MIN_ACCURACY_SCORE))
+      reasons.push(`editorial checklist: accuracy ${scores.accuracy}/5 (needs ${MIN_ACCURACY_SCORE})`)
     if (scores.unsupportedClaims.length > MAX_UNSUPPORTED_CLAIMS) {
       reasons.push(`${scores.unsupportedClaims.length} claims not supported by the research`)
     }

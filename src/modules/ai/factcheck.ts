@@ -44,6 +44,11 @@ export type FetchPage = (url: string) => Promise<PageText>
 const STORE_HOST = /(^|\.)(amazon\.(com|co\.uk|in)|flipkart\.com)$/i
 const MD_LINK = /\[[^\]\n]*\]\((https?:\/\/[^\s)]+)\)/g
 
+const MONTH = '(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)'
+const DATE_TOKEN = new RegExp(`\\b${MONTH}\\.?\\s+(?:\\d{1,2},?\\s+)?(?:19|20)\\d{2}\\b`, 'gi')
+/** Counts with 2+ digits before a plural noun ("63 languages", "3,000 cells", "70 tips"). */
+const COUNT_TOKEN = /(?:\b\d{1,3}(?:,\d{3})+|\b\d{2,})\s+(?!(?:years|days|weeks|months)\b)[a-z][a-z-]*s\b/gi
+
 /** A figure worth checking: %, currency, multiplier, or a number with a unit/scale. */
 const FIGURE_TOKEN =
   /(?:[$£₹€]\s?\d[\d,]*(?:\.\d+)?(?:\s?(?:lakh|crore|million|billion|bn|m|k))?)|(?:\d[\d,]*(?:\.\d+)?\s?(?:%|percent|per cent|x\b|×|lakh|crore|million|billion|trillion|GB|TB|MB|GHz|MHz|Hz|MP|mAh|Wh|W\b|nm|ms\b|fps|req\/s|tokens\/s|TOPS|TFLOPS|inch|"|mm|kg|g\b|hours?|hrs?))|(?:\bv?\d+\.\d+\.\d+\b)/gi
@@ -60,6 +65,8 @@ const withoutCode = (md: string) => md.replace(/```[\s\S]*?```/g, '')
 
 /** "₹2,99,900" → "299900", "19 percent" → "19", "1.5x" → "1.5", "v24.12.0" → "24.12.0". */
 export function normaliseFigure(token: string): string | null {
+  // A date ("December 9, 2026", "August 2024") is checked by its year.
+  if (new RegExp(`^${MONTH}`, 'i').test(token.trim())) return token.match(/(?:19|20)\d{2}/)?.[0] ?? null
   const version = token.match(/\d+\.\d+\.\d+/)
   if (version) return version[0]
   const num = token.match(/\d[\d,]*(?:\.\d+)?/)
@@ -120,7 +127,7 @@ export function extractClaims(markdown: string): Claim[] {
       const visible = visibleText(unit)
       const figures = [
         ...new Set(
-          [...visible.matchAll(FIGURE_TOKEN)]
+          [...visible.matchAll(FIGURE_TOKEN), ...visible.matchAll(COUNT_TOKEN), ...visible.matchAll(DATE_TOKEN)]
             .map((m) => normaliseFigure(m[0]))
             .filter((f): f is string => Boolean(f)),
         ),

@@ -84,7 +84,7 @@ async function runFactCheck(
     })
     onUsage?.(res)
     const json = extractJson<{ findings?: unknown[] }>(res.text)
-    return (json.findings ?? [])
+    const findings = (json.findings ?? [])
       .filter((f): f is Record<string, unknown> => Boolean(f) && typeof f === 'object')
       .filter((f) => VERDICTS.has(String(f.verdict)))
       .map((f) => ({
@@ -92,6 +92,12 @@ async function runFactCheck(
         verdict: f.verdict as FactCheckFinding['verdict'],
         why: String(f.why ?? '').slice(0, 300),
       }))
+    // Claims to check but no verdicts back: the pass didn't happen — never read it as "all fine".
+    if (!findings.length) {
+      logger.warn('fact-check pass returned no findings', { topic, claims: claims.length })
+      return null
+    }
+    return findings
   } catch (err) {
     logger.warn('fact-check pass failed', { topic, error: String(err) })
     return null
