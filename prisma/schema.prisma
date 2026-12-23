@@ -102,6 +102,7 @@ model Post {
   /// Latest editorial review (null = never reviewed, e.g. hand-written posts).
   reviewStatus ReviewStatus?
   reviews      ArticleReview[]
+  claimRecords ClaimRecord[]
 
   @@index([slug])
   @@index([status, publishedAt])
@@ -309,4 +310,64 @@ model ResearchTopic {
   createdAt DateTime @default(now())
 
   @@index([day, status])
+}
+
+/// A web page read by research (ai/webpage.ts): who published it and when, and its text
+/// (capped) so re-reviews can check claims without downloading it again.
+model WebSource {
+  id          String        @id @default(cuid())
+  /// Canonical URL (no #fragment, no trailing slash, lower-case).
+  url         String        @unique
+  finalUrl    String
+  host        String
+  title       String?
+  siteName    String?
+  author      String?
+  publishedAt DateTime?
+  modifiedAt  DateTime?
+  /// government | research | standards | official | news | reference | other
+  kind        String
+  text        String?       @db.Text
+  fetchedAt   DateTime      @default(now())
+  claims      ClaimRecord[]
+
+  @@index([host])
+}
+
+/// One factual claim with its evidence and verification status. stage = "research" (a fact
+/// the research step collected) or "article" (a claim found in the written article).
+model ClaimRecord {
+  id         String          @id @default(cuid())
+  postId     String?
+  post       Post?           @relation(fields: [postId], references: [id], onDelete: Cascade)
+  stage      String
+  text       String          @db.Text
+  kind       String?
+  sourceId   String?
+  source     WebSource?      @relation(fields: [sourceId], references: [id], onDelete: SetNull)
+  url        String?
+  /// Passage on the source page that supports (or was checked for) the claim.
+  passage    String?         @db.Text
+  status     ClaimStatus
+  confidence ClaimConfidence
+  /// Date of the source page (published or updated), when it states one.
+  sourceDate DateTime?
+  note       String?         @db.Text
+  checkedAt  DateTime        @default(now())
+
+  @@index([postId, stage])
+}
+
+enum ClaimStatus {
+  VERIFIED
+  PARTIAL
+  UNSUPPORTED
+  CONTRADICTED
+  OUTDATED
+}
+
+enum ClaimConfidence {
+  HIGH
+  MEDIUM
+  LOW
 }

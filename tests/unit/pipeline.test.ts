@@ -27,6 +27,11 @@ jest.mock('../../src/modules/ai/research', () => ({
   researchTopic: jest.fn(),
 }))
 jest.mock('../../src/modules/ai/research.local', () => ({ researchTopicLocal: jest.fn() }))
+jest.mock('../../src/modules/ai/research.web', () => ({ researchTopicWeb: jest.fn() }))
+jest.mock('../../src/modules/ai/evidence.service', () => ({
+  saveSources: jest.fn(async () => new Map()),
+  saveClaimRecords: jest.fn(async () => undefined),
+}))
 jest.mock('../../src/modules/ai/image.service', () => ({ findCoverImage: jest.fn(async () => null) }))
 jest.mock('../../src/modules/ai/links', () => ({
   ...jest.requireActual('../../src/modules/ai/links'),
@@ -43,6 +48,8 @@ import { generate } from '../../src/modules/ai/providers'
 import { researchTopic, type FactSheet } from '../../src/modules/ai/research'
 import { generateArticle } from '../../src/modules/ai/ai.service'
 import { researchTopicLocal } from '../../src/modules/ai/research.local'
+import { researchTopicWeb } from '../../src/modules/ai/research.web'
+import { saveClaimRecords } from '../../src/modules/ai/evidence.service'
 
 const NIST = 'https://www.nist.gov/news-events/news/2024/08/fips'
 const NCSC = 'https://www.ncsc.gov.uk/guidance/pqc-migration-timelines'
@@ -68,9 +75,10 @@ const sheet: FactSheet = {
   uncertainties: [],
 }
 
-const filler = 'It explains what changes for engineering teams, which systems to inventory first, and how to plan the migration without breaking existing clients or partners.'
+const filler = (about: string) =>
+  `This part covers ${about.toLowerCase()} for engineering teams, which systems to inventory first, and how to plan the migration without breaking existing clients or partners. Teams reading about ${about.toLowerCase()} should also note which vendors have shipped support and which still need a roadmap.`
 const okSection = (h2: string) =>
-  `## ${h2}\n\nNIST finalised its first post-quantum standards in August 2024 ([NIST](${NIST})), and the UK's NCSC has published migration milestones ([NCSC](${NCSC})). ${filler} ${filler}`
+  `## ${h2}\n\nNIST finalised its first post-quantum standards in August 2024 ([NIST](${NIST})), and the UK's NCSC has published migration milestones ([NCSC](${NCSC})) for the section on ${h2.toLowerCase()}. ${filler(h2)}`
 
 /** Source pages as the research step read them (the review checks claims against these). */
 const pages = new Map([
@@ -113,7 +121,7 @@ function scriptModel(s: Script = {}) {
       return reply(JSON.stringify({ metaTitle: 'Post-Quantum Crypto Explained', metaDescription: 'What changed and what to do next.', keywords: ['pqc'], excerpt: 'What changed.' }))
     const h2 = prompt.match(/^## (.+)$/m)?.[1]
     if (h2) return reply((s.section ?? okSection)(h2))
-    return reply(s.intro ?? `Post-quantum cryptography is now standardised ([NIST](${NIST})). ${filler}`)
+    return reply(s.intro ?? `Post-quantum cryptography is now standardised ([NIST](${NIST})). ${filler('the introduction')}`)
   })
 }
 
@@ -138,6 +146,11 @@ describe('publishing workflow', () => {
     expect(created().reviews.create).toMatchObject({ status: 'PASS', decidedBy: 'gate' })
     expect(created().publishedAt).toBeNull()
     expect(created().content).toContain('## Sources')
+    // Claim records are stored for the research facts and the article's claims.
+    expect(saveClaimRecords).toHaveBeenCalledWith('post1', 'research', expect.any(Array), expect.any(Map))
+    const articleRows = (saveClaimRecords as jest.Mock).mock.calls.find((c) => c[1] === 'article')![2]
+    expect(articleRows.length).toBeGreaterThan(0)
+    expect(articleRows.every((r: { status: string }) => r.status === 'VERIFIED')).toBe(true)
   })
 
   it('AUTO_REVIEW off (default): free checks only — no paid review calls, saved as not reviewed', async () => {
@@ -161,11 +174,13 @@ describe('publishing workflow', () => {
     const e = env as { DEFAULT_AI_PROVIDER: string; WRITER_PROVIDER: string }
     const saved = { d: e.DEFAULT_AI_PROVIDER, w: e.WRITER_PROVIDER }
     Object.assign(e, { DEFAULT_AI_PROVIDER: 'local', WRITER_PROVIDER: 'anthropic' })
-    ;(researchTopicLocal as jest.Mock).mockResolvedValue(researched)
+    ;(researchTopicWeb as jest.Mock).mockResolvedValue(researched)
     try {
       scriptModel()
       await run()
-      expect(researchTopicLocal).toHaveBeenCalled()
+      // Local research searches the web (WEB_RESEARCH on by default); never the paid research.
+      expect(researchTopicWeb).toHaveBeenCalled()
+      expect(researchTopicLocal).not.toHaveBeenCalled()
       expect(researchTopic).not.toHaveBeenCalled()
       const calls = (generate as jest.Mock).mock.calls.map((c) => ({ provider: c[0].provider, system: String(c[0].system ?? '') }))
       expect(calls.find((c) => c.system.includes('SEO content strategist'))?.provider).toBe('anthropic')
@@ -232,7 +247,7 @@ describe('publishing workflow', () => {
   })
 
   it('fails the job on refusal text — nothing is saved', async () => {
-    scriptModel({ section: (h2) => `## ${h2}\n\nI don't have reliable information about this product. ${filler} ${filler}` })
+    scriptModel({ section: (h2) => `## ${h2}\n\nI don't have reliable information about this product. ${filler(h2)}` })
     await expect(run()).rejects.toThrow(/Quality gate rejected/)
     expect(prisma.post.create).not.toHaveBeenCalled()
   })

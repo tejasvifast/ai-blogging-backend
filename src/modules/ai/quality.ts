@@ -62,6 +62,89 @@ export interface QualityOptions {
   allowedSources?: string[]
   /** H2 headings the outline planned; a missing or empty one means an incomplete article. */
   expectedH2s?: string[]
+  /** Source page texts (url → text): the article must not copy their wording. */
+  sourceTexts?: Map<string, string>
+  /** Other TechSahi posts: the article must not repeat one. */
+  existingPosts?: Array<{ slug: string; content: string }>
+}
+
+/** Share of an article's 8-word phrases found in one source before it counts as copying. */
+export const MAX_SOURCE_OVERLAP = 0.15
+/** A copied run this long (words) is copying even when the overall share is low. */
+export const MAX_COPIED_RUN = 40
+/** Share of phrases shared with an existing post before the article counts as a repeat. */
+export const MAX_POST_OVERLAP = 0.25
+const SHINGLE = 8
+
+/** Words of an article's prose: no code, headings, quotes, link targets or Sources list. */
+function proseWords(md: string): string[] {
+  const body = withoutCode(md).split(/^##\s+(?:Sources|References)\b/im)[0] ?? ''
+  return (
+    body
+      .replace(/^#.*$/gm, ' ')
+      .replace(/^>.*$/gm, ' ') // blockquotes are attributed quotations
+      .replace(/"[^"\n]{0,400}"|“[^”\n]{0,400}”/g, ' ') // so are quoted passages
+      .replace(/\]\([^)]*\)/g, ']')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  )
+}
+
+const phrases = (ws: string[]) => ws.slice(0, Math.max(0, ws.length - SHINGLE + 1)).map((_, i) => ws.slice(i, i + SHINGLE).join(' '))
+
+/**
+ * How much of an article's wording appears in another text: the share of its 8-word phrases
+ * found there, and the longest run of copied words.
+ */
+export function overlap(article: string, other: string): { share: number; longestRun: number } {
+  const mine = phrases(proseWords(article))
+  if (!mine.length) return { share: 0, longestRun: 0 }
+  const theirs = new Set(phrases(proseWords(other)))
+  let shared = 0
+  let run = 0
+  let longest = 0
+  for (const p of mine) {
+    if (theirs.has(p)) {
+      shared += 1
+      run += 1
+      longest = Math.max(longest, run + SHINGLE - 1)
+    } else run = 0
+  }
+  return { share: shared / mine.length, longestRun: longest }
+}
+
+/** Readability problems a reader would notice: repeated sentences, run-on sentences. */
+export function readabilityIssues(markdown: string): string[] {
+  const body = withoutCode(markdown).split(/^##\s+(?:Sources|References)\b/im)[0] ?? ''
+  const prose = body
+    .split('\n')
+    .filter((l) => l.trim() && !/^\s*(#|\||>)/.test(l))
+    .join(' ')
+    .replace(/\]\([^)]*\)/g, ']')
+  const sentences = prose.split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/).map((x) => x.trim()).filter(Boolean)
+  const lengths = sentences.map(words)
+  const issues: string[] = []
+  const seen = new Map<string, number>()
+  for (const sentence of sentences) {
+    if (words(sentence) < 8) continue
+    const key = sentence.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()
+    seen.set(key, (seen.get(key) ?? 0) + 1)
+  }
+  const repeated = [...seen.values()].filter((n) => n > 1).length
+  if (repeated) issues.push(`${repeated} sentence(s) repeated word for word`)
+  const long = lengths.filter((n) => n > 45).length
+  if (long >= 4) issues.push(`${long} very long sentences (over 45 words)`)
+  const avg = lengths.length ? lengths.reduce((a, b) => a + b, 0) / lengths.length : 0
+  if (lengths.length >= 10 && avg > 30) issues.push(`average sentence length ${Math.round(avg)} words (hard to read)`)
+  return issues
+}
+
+const hostOf = (u: string) => {
+  try {
+    return new URL(u).hostname.replace(/^www\./, '')
+  } catch {
+    return u
+  }
 }
 
 const words = (s: string) => s.split(/\s+/).filter(Boolean).length
@@ -151,6 +234,21 @@ export function checkArticleQuality(markdown: string, opts: QualityOptions = {})
       `${uncitedLinks.length} link(s) not found by the research (possible fabricated citations)`,
     )
   }
+  for (const [url, source] of opts.sourceTexts ?? []) {
+    const o = overlap(markdown, source)
+    if (o.share > MAX_SOURCE_OVERLAP || o.longestRun >= MAX_COPIED_RUN) {
+      softFailures.push(
+        `copies wording from ${hostOf(url)} (${Math.round(o.share * 100)}% of phrases, longest passage ${o.longestRun} words) — rewrite in our own words or quote and attribute it`,
+      )
+    }
+  }
+  for (const post of opts.existingPosts ?? []) {
+    const o = overlap(markdown, post.content)
+    if (o.share > MAX_POST_OVERLAP) {
+      softFailures.push(`repeats ${Math.round(o.share * 100)}% of the existing post /blog/${post.slug}`)
+    }
+  }
+  softFailures.push(...readabilityIssues(markdown))
   return { hardFailures, softFailures, externalSources, unsupportedFigures, uncitedLinks }
 }
 
@@ -222,6 +320,8 @@ export function decideReview(args: {
   claims: ClaimVerdictLike[]
   unattributedBenchmarks: string[]
   factCheck: FactCheckFinding[] | null
+  /** Claims whose price/percentage/version comes from a page older than 18 months (ai/claims.ts). */
+  outdatedClaims?: number
 }): { status: ReviewDecision; reasons: string[] } {
   const { report, scores, claims, unattributedBenchmarks, factCheck } = args
   const fail: string[] = [...report.hardFailures]
@@ -258,6 +358,11 @@ export function decideReview(args: {
   }
   if (unattributedBenchmarks.length) {
     reasons.push(`${unattributedBenchmarks.length} benchmark claim(s) without who measured them`)
+  }
+  if (args.outdatedClaims) {
+    reasons.push(
+      `${args.outdatedClaims} claim(s) take prices, percentages or versions from pages over 18 months old — confirm they're current`,
+    )
   }
   if (factCheck === null) reasons.push('fact-check pass unavailable')
   else {

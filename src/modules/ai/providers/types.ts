@@ -14,6 +14,8 @@ export interface GenerateParams {
   maxTokens?: number | undefined
   /** Only forwarded by the OpenAI provider (Anthropic API 2026-10-21 rejects it). */
   temperature?: number | undefined
+  /** Local model only: context window for this call (default LOCAL_AI_CTX). */
+  contextTokens?: number | undefined
 }
 
 export interface TokenUsage {

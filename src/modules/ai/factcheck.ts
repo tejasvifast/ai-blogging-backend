@@ -155,7 +155,7 @@ export function checkBenchmarks(markdown: string): string[] {
     .map((p) => visibleText(p).replace(/\s+/g, ' ').trim().slice(0, 160))
 }
 
-const BROWSER_UA =
+export const BROWSER_UA =
   'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 
 /** Readable text of an HTML page (scripts, styles and tags removed). */

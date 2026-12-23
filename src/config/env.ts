@@ -70,6 +70,15 @@ const envSchema = z
     // Articles written per night (each must still pass research + review; drafts only).
     DAILY_ARTICLES: z.coerce.number().int().min(1).max(5).default(2),
     LOCAL_AI_TIMEOUT_MS: z.coerce.number().int().min(60_000).default(30 * 60_000),
+    // Local research searches the web (ai/research.web.ts) instead of reading only feed pages.
+    WEB_RESEARCH: z
+      .enum(['true', 'false'])
+      .default('true')
+      .transform((v) => v === 'true'),
+    // Self-hosted SearXNG on this server (e.g. http://127.0.0.1:8888). Empty = not used.
+    SEARXNG_URL: z.string().optional().default(''),
+    // Ollama web search API key (free account, rate-limited). Empty = not used.
+    OLLAMA_API_KEY: z.string().optional().default(''),
     DEFAULT_AI_MODEL: z.string().default('claude-haiku-4-5-20251001'),
     // Research (web search + reading sources) and the fact-check pass. Haiku keeps the API
     // bill low; set claude-sonnet-5-5 for more thorough (pricier) research.

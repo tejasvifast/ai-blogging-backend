@@ -1,6 +1,6 @@
 import { env } from '../../config/env'
 import { logger } from '../../config/logger'
-import { extractJson } from '../../utils/json'
+import { extractJson, salvageArrayObjects } from '../../utils/json'
 import { isNearDuplicate } from '../../utils/text'
 import { fetchPageText } from './factcheck'
 import { generate } from './providers'
@@ -133,8 +133,8 @@ const host = (u: string) => {
  */
 const NOT_A_TOPIC =
   /google\.org|\bgoogle ads\b|ads campaign|lead (volume|quality)|marketing|advertis|philanthrop|donat|grant(s)? to|charity|nonprofit|scholarship|holiday|gift guide|deal(s)?\b|% off|through (january|february|march|april|may|june|july|august|september|october|november|december) \d|year in review|customer[- ]stor|case[- ]stud|success[- ]stor|testimonial|webinar|podcast|episode|^\d+ (of our|tips|ways|things|prompts|reasons)\b|tips and (prompts|tricks)|most helpful|round-?up|our favou?rite|^\[?(editorial|opinion)\b|\bop-ed\b|\bteaser\b/i
-/** URL paths of customer stories and case studies (the title often doesn't say so). */
-const NOT_A_TOPIC_PATH = /\/(customer-stories|customers?|case-stud(y|ies)|success-stories)\//i
+/** URL paths of customer stories, case studies and non-tech sections (the title often doesn't say so). */
+const NOT_A_TOPIC_PATH = /\/(customer-stories|customers?|case-stud(y|ies)|success-stories|entertainment|culture|movies?|film|celebrity|sports?)\//i
 
 export function isNonTopic(item: Pick<FeedItem, 'title' | 'url' | 'categories'>): boolean {
   let path = ''
@@ -222,7 +222,7 @@ const MAX_SOURCES = 4
 /** Page text per source sent to the model (keeps prompts inside the local context window). */
 const MAX_CHARS_PER_SOURCE = 6000
 
-function extractPrompt(topic: string, url: string, text: string): string {
+export function extractPrompt(topic: string, url: string, text: string): string {
   return `${dateContext()}
 Topic: "${topic}"
 Source: ${url}
@@ -232,7 +232,7 @@ SOURCE TEXT (the only material you may use):
 ${text}
 """
 
-List the specific, verifiable facts in the SOURCE TEXT that matter for an article on the topic.
+List the most important specific, verifiable facts in the SOURCE TEXT for an article on the topic (at most 8).
 For each fact copy an exact quote (8–30 words) from the source text that states it — character for character.
 Any performance, speed, accuracy, cost or efficiency comparison ("40% fewer steps", "2x faster", "scores 90% on X") is kind "benchmark": add "benchmark" with who measured it, "vendor" if the company measured its own product (otherwise "independent" or "academic"), and the environment and method — only as the source text states them; leave a field "" when it doesn't.
 Write a company's claims about its own product as claims ("OpenAI says …"), not as facts.
@@ -241,7 +241,7 @@ Never add anything not in the source text. Reply with ONLY JSON:
 Omit "benchmark" unless kind is "benchmark".`
 }
 
-function briefPrompt(topic: string, facts: string): string {
+export function briefPrompt(topic: string, facts: string): string {
   return `${dateContext()}
 Topic: "${topic}"
 Verified facts:
@@ -285,8 +285,14 @@ export async function researchTopicLocal(args: {
         maxTokens: 900,
         temperature: 0.1,
       })
-      const json = extractJson<{ facts?: Array<Record<string, unknown>> }>(res.text)
-      for (const f of json.facts ?? []) facts.push({ ...f, source: seed.url })
+      let list: Array<Record<string, unknown>>
+      try {
+        list = extractJson<{ facts?: Array<Record<string, unknown>> }>(res.text).facts ?? []
+      } catch {
+        // Cut off at the output limit: keep every complete fact.
+        list = salvageArrayObjects(res.text, 'facts')
+      }
+      for (const f of list) facts.push({ ...f, source: seed.url })
     } catch (err) {
       logger.warn('local fact extraction failed', { url: seed.url, error: String(err) })
     }

@@ -63,7 +63,7 @@ class LocalProvider implements AIProvider {
       stream: false,
       think: false,
       options: {
-        num_ctx: env.LOCAL_AI_CTX,
+        num_ctx: params.contextTokens ?? env.LOCAL_AI_CTX,
         num_predict: params.maxTokens ?? 2048,
         ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
       },
@@ -96,3 +96,60 @@ class LocalProvider implements AIProvider {
 }
 
 export const localProvider = new LocalProvider()
+
+/** A tool the local model may call (Ollama's OpenAI-style function schema). */
+export interface LocalTool {
+  name: string
+  description: string
+  parameters: { type: 'object'; properties: Record<string, { type: string; description?: string; enum?: string[] }>; required?: string[] }
+}
+
+export interface ToolCall {
+  name: string
+  arguments: Record<string, unknown>
+}
+
+/**
+ * One chat turn with tools on the local model. Returns the tool calls the model asked for
+ * (the caller decides whether and how to run them) and any text. Throws on transport errors.
+ */
+export async function chatWithTools(params: {
+  model: string
+  system: string
+  user: string
+  tools: LocalTool[]
+  maxTokens?: number
+  contextTokens?: number
+}): Promise<{ toolCalls: ToolCall[]; text: string }> {
+  const body = JSON.stringify({
+    model: params.model,
+    messages: [
+      { role: 'system', content: params.system },
+      { role: 'user', content: params.user },
+    ],
+    tools: params.tools.map((t) => ({ type: 'function', function: t })),
+    stream: false,
+    think: false,
+    options: { num_ctx: params.contextTokens ?? env.LOCAL_AI_CTX, num_predict: params.maxTokens ?? 600, temperature: 0.2 },
+  })
+  const out = await postJson(`${env.LOCAL_AI_URL.replace(/\/$/, '')}/api/chat`, body, env.LOCAL_AI_TIMEOUT_MS)
+  const data = JSON.parse(out.text || '{}') as {
+    error?: string
+    message?: { content?: string; tool_calls?: Array<{ function?: { name?: string; arguments?: unknown } }> }
+  }
+  if (out.status >= 400 || data.error) throw new ServiceUnavailableError(`Local model error (${out.status}): ${data.error ?? 'unknown'}`)
+  const toolCalls = (data.message?.tool_calls ?? [])
+    .map((c) => {
+      let args = c.function?.arguments
+      if (typeof args === 'string') {
+        try {
+          args = JSON.parse(args)
+        } catch {
+          args = {}
+        }
+      }
+      return { name: c.function?.name ?? '', arguments: (args && typeof args === 'object' ? args : {}) as Record<string, unknown> }
+    })
+    .filter((c) => c.name)
+  return { toolCalls, text: (data.message?.content ?? '').replace(/<think>[\s\S]*?<\/think>/g, '').trim() }
+}

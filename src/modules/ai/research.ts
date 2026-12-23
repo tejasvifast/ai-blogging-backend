@@ -4,6 +4,7 @@ import { logger } from '../../config/logger'
 import { extractJson } from '../../utils/json'
 import { estimateCost } from './cost'
 import { dateContext } from './prompts/system'
+import type { SourceKind } from './webpage'
 
 /**
  * Research step that runs before any writing (docs/content-rules.md §1,
@@ -23,6 +24,10 @@ export interface ResearchSource {
   url: string
   publisher?: string
   publishedAt?: string
+  /** Set by web research (ai/research.web.ts): government, research, official, news… */
+  kind?: SourceKind
+  author?: string
+  modifiedAt?: string
 }
 
 /** Who ran a benchmark and how (required before a benchmark figure may be used). */
@@ -80,6 +85,10 @@ export interface ResearchResult {
   searches: number
   fetches: number
   model: string
+  /** Web research only: every step taken (searches, pages read, why pages were skipped). */
+  log?: string[]
+  /** Web research only: research facts that were dropped as outdated or contradicted. */
+  rejectedFacts?: Array<ResearchFact & { status: 'OUTDATED' | 'CONTRADICTED'; note: string }>
 }
 
 const WEB_SEARCH_COST_USD = 0.01
@@ -101,6 +110,13 @@ const FACT_KINDS: FactKind[] = [
 /** Research is sufficient only with this many quote-verified facts from this many sites. */
 export const MIN_VERIFIED_FACTS = 3
 export const MIN_SOURCE_DOMAINS = 2
+/**
+ * Web research (sources carry a kind) is held to more: 5 quote-verified facts from 3+ pages,
+ * at least one of them a primary source (official, government, research or standards).
+ */
+export const WEB_MIN_FACTS = 5
+export const WEB_MIN_SOURCES = 3
+const PRIMARY: SourceKind[] = ['government', 'research', 'standards', 'official']
 
 const canonical = (url: string) => url.replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase()
 const str = (v: unknown, max: number): string =>
@@ -265,6 +281,14 @@ export function assessResearch(sheet: FactSheet | null): {
     reasons.push(`facts come from ${domains.size} site(s) (need ${MIN_SOURCE_DOMAINS} independent sites)`)
   }
   if (!sheet.brief?.searchIntent) reasons.push('research brief incomplete')
+  if (sheet.sources.some((s) => s.kind)) {
+    const verified = sheet.facts.filter((f) => f.evidenceVerified)
+    const citedPages = new Set(verified.map((f) => canonical(f.source)))
+    const primary = sheet.sources.filter((s) => s.kind && PRIMARY.includes(s.kind) && citedPages.has(canonical(s.url)))
+    if (verified.length < WEB_MIN_FACTS) reasons.push(`only ${verified.length} quote-verified fact(s) (need ${WEB_MIN_FACTS})`)
+    if (citedPages.size < WEB_MIN_SOURCES) reasons.push(`facts come from ${citedPages.size} page(s) (need ${WEB_MIN_SOURCES})`)
+    if (!primary.length) reasons.push('no primary source (official, government, research or standards page) supports the facts')
+  }
   return { sufficient: reasons.length === 0, reasons }
 }
 

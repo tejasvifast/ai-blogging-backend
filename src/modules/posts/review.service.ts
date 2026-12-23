@@ -9,6 +9,7 @@ import {
   scoreEditorial,
   sheetFromRecord,
 } from '../ai/review'
+import { saveClaimRecords, storedPageTexts } from '../ai/evidence.service'
 import { postPaths, triggerRevalidation } from '../revalidation/revalidation.service'
 
 /**
@@ -52,11 +53,25 @@ export async function rerunReview(postId: string, actor: Actor, decidedBy: 'gate
     post.content,
     sheet ? formatFactSheet(sheet) : null,
   )
+  // Pages research already read are checked from their stored text (no re-download; works for
+  // sites that block bots). Other posts are compared so a repeat is caught.
+  const cited = [...post.content.matchAll(/\]\((https?:\/\/[^\s)]+)\)/g)].map((m) => m[1]!)
+  const [pageTexts, existingPosts] = await Promise.all([
+    storedPageTexts(cited),
+    prisma.post.findMany({
+      where: { id: { not: postId }, status: { not: 'ARCHIVED' } },
+      select: { slug: true, content: true },
+      orderBy: { createdAt: 'desc' },
+      take: 300,
+    }),
+  ])
   const result = await reviewArticle({
     topic: post.title,
     content: post.content,
     sheet,
+    pageTexts,
     scores,
+    existingPosts,
     allowWithoutResearch: true,
   })
   const review = await prisma.articleReview.create({
@@ -82,6 +97,7 @@ export async function rerunReview(postId: string, actor: Actor, decidedBy: 'gate
     },
   })
   await setReviewStatus(postId, result.status)
+  await saveClaimRecords(postId, 'article', result.records)
   logger.info('article re-reviewed', { postId, status: result.status, reasons: result.reasons })
   return review
 }

@@ -20,7 +20,8 @@ import {
   type QualityReport,
   type ReviewDecision,
 } from './quality'
-import { formatFactSheet, type ArticleType, type FactSheet, type ResearchFact } from './research'
+import { formatFactSheet, type ArticleType, type FactSheet, type ResearchFact, type ResearchSource } from './research'
+import { articleClaimRows, countOutdated, type ClaimRow } from './claims'
 
 /**
  * The editorial review of one article: deterministic gate + claim-by-claim source check +
@@ -35,6 +36,8 @@ export interface ArticleReviewResult {
   unattributedBenchmarks: string[]
   factCheck: FactCheckFinding[] | null
   summary: ReturnType<typeof summariseClaims>
+  /** Claim records: status, confidence, source passage and date (ai/claims.ts). */
+  records: ClaimRow[]
 }
 
 const MAX_FACTCHECK_CLAIMS = 40
@@ -161,13 +164,26 @@ export async function reviewArticle(args: {
    * checklist. Used at generation while AUTO_REVIEW is off; the editor runs the full review.
    */
   paidChecks?: boolean
+  /** Other posts, so an article that repeats one is held. */
+  existingPosts?: Array<{ slug: string; content: string }>
+  /** Source pages with dates and kinds (defaults to the research sheet's sources). */
+  sources?: ResearchSource[]
 }): Promise<ArticleReviewResult> {
   const report = checkArticleQuality(args.content, {
     ...(args.sheet ? { allowedSources: args.sheet.sources.map((s) => s.url) } : {}),
     ...(args.expectedH2s ? { expectedH2s: args.expectedH2s } : {}),
+    ...(args.pageTexts?.size ? { sourceTexts: args.pageTexts } : {}),
+    ...(args.existingPosts?.length ? { existingPosts: args.existingPosts } : {}),
   })
   const unattributedBenchmarks = checkBenchmarks(args.content)
-  const fetchPage = pageCache(args.pageTexts)
+  // Keep the texts of every page read, for the claim records' evidence passages.
+  const readTexts = new Map(args.pageTexts ?? [])
+  const cached = pageCache(args.pageTexts)
+  const fetchPage: FetchPage = async (url) => {
+    const page = await cached(url)
+    if (page.status === 'ok') readTexts.set(url, page.text)
+    return page
+  }
   const claims = await verifyClaims(extractClaims(args.content), fetchPage)
   const paid = args.paidChecks !== false
   // Evidence: the research facts, or — for older posts without stored research, on the free
@@ -183,12 +199,19 @@ export async function reviewArticle(args: {
     !paid || (!evidence && args.allowWithoutResearch)
       ? []
       : await runFactCheck(args.topic, claims, evidence, args.onUsage)
+  const records = articleClaimRows({
+    claims,
+    factCheck,
+    sources: args.sources ?? args.sheet?.sources ?? [],
+    pageTexts: readTexts,
+  })
   const decision = decideReview({
     report,
     scores: args.scores,
     claims,
     unattributedBenchmarks,
     factCheck,
+    outdatedClaims: countOutdated(records),
   })
   // Free-only review: the checklist wasn't skipped by failure, it wasn't run.
   const reasons = paid ? decision.reasons : decision.reasons.filter((r) => r !== 'editorial checklist unavailable')
@@ -201,6 +224,7 @@ export async function reviewArticle(args: {
     unattributedBenchmarks,
     factCheck,
     summary: summariseClaims(claims, unattributedBenchmarks),
+    records,
   }
 }
 

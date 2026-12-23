@@ -117,11 +117,28 @@ facts/sources/testing/experience, cite sources inline + a Sources section, and p
 6. **Saving:** the post is saved with `reviewStatus` and an `ArticleReview` row (reasons, claims,
    research).
 
-**Production setup (Dec 17):**
+**Production setup (Dec 17, web research Dec 23):**
 - Research, the fact check and the checklist run on the free local model (Ollama Qwen3.5 on the VM,
-  `ai/research.local.ts`, `providers/local.provider.ts`). Claude Haiku writes the text
-  (`WRITER_PROVIDER=anthropic`). See `DEPLOYMENT.md` → Local AI.
-- The daily job is `daily-local-article`, 01:30 IST.
+  `providers/local.provider.ts`). `WRITER_PROVIDER` picks who writes (`local` = free 9B, `anthropic` =
+  Haiku). See `DEPLOYMENT.md` → Local AI.
+- **Web research** (`WEB_RESEARCH=true`, `ai/research.web.ts`): a controlled tool-calling loop. The 4B
+  plans searches and picks pages *by number*; the code enforces the rules: only opened pages are cited,
+  a fact needs its quote on the page, searches/reads are capped, and primary sources are read first.
+  - Search (`ai/websearch.ts`, Redis-cached 24h): SearXNG on 127.0.0.1:8888 (`SEARXNG_URL`, systemd
+    `searxng`), Bing RSS, Google News RSS (coverage + dates), arXiv, and Ollama web search if
+    `OLLAMA_API_KEY` is set. The keyless endpoints are unofficial and may change.
+  - Pages (`ai/webpage.ts`): Readability text, author, published/updated dates (JSON-LD/meta), reference
+    links, source kind (government/research/standards/official/news/reference/other).
+  - Minimum (`assessResearch`): 5 quote-verified facts from 3+ pages, 2+ publishers, 1+ primary source.
+    Facts on prices/specs/benchmarks from pages over 18 months old are dropped as outdated; facts that
+    disagree across publishers go to "disagreements".
+- **Evidence:** `WebSource` (pages read, with text) and `ClaimRecord` (claim, URL, passage, status
+  VERIFIED/PARTIAL/UNSUPPORTED/CONTRADICTED/OUTDATED, confidence, source date) per post (`ai/claims.ts`,
+  `ai/evidence.service.ts`).
+- **Review extras:** copied wording vs sources, repeats of existing posts, repeated/run-on sentences,
+  outdated claims. With `AUTO_REVIEW`, one automatic revision of the flagged claims runs, kept only if it
+  reviews at least as well.
+- The daily job is `daily-local-article`, 01:30 IST; it ranks stories by Google News publisher coverage.
 - The local provider never falls back to a paid API, and scheduled jobs use `WRITER_PROVIDER`.
 
 **Approval and publishing:**

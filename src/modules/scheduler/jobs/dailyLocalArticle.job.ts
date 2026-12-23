@@ -6,6 +6,8 @@ import { sendEmail } from '../../../utils/email'
 import { generateArticle } from '../../ai/ai.service'
 import { isNearDuplicate } from '../../../utils/text'
 import { fetchFeeds, rankTopics, relatedLinks, type TopicCandidate } from '../../ai/research.local'
+import { newsCoverage } from '../../ai/websearch'
+import { host } from '../../ai/webpage'
 
 /**
  * Daily articles (DAILY_ARTICLES, 3–5): find the best-covered tech stories in free official
@@ -18,6 +20,8 @@ const NOTIFY_TO = 'tejasvi.fast@gmail.com'
 const MAX_EXTRA_TOPICS = 4
 /** Stop starting new articles after this long, so CPU work stays in the night window. */
 const MAX_RUN_HOURS = 4
+/** Candidates checked for news coverage (one free Google News query each). */
+const COVERAGE_CHECKS = 12
 
 const istDay = (d = new Date()) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10)
 
@@ -54,11 +58,20 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
   // Need at least two independent sites, so no article rests on a single page. Skip topics
   // already tried today (a manual re-run continues where the night run stopped).
   const triedTitles = new Set(tried.map((t) => t.title))
-  const ranked = rankTopics(items, existing.map((p) => p.title))
-    // Covered by 2+ sites, or announced by an official source (its outbound links supply the
-    // independent sources; research still needs facts confirmed on 2+ sites).
-    .filter((c) => c.domains >= 2 || c.official)
+  const fresh = rankTopics(items, existing.map((p) => p.title))
     .filter((c) => !triedTitles.has(c.title.slice(0, 300)))
+    .slice(0, COVERAGE_CHECKS)
+  // Reader interest: how many publishers cover the story in Google News (free, no model).
+  const coverage = new Map<TopicCandidate, number>()
+  if (env.WEB_RESEARCH) {
+    for (const c of fresh) coverage.set(c, (await newsCoverage(c.title)).publishers.length)
+  }
+  const interest = (c: TopicCandidate) => c.score + Math.min(coverage.get(c) ?? 0, 10)
+  const ranked = fresh
+    // Covered by 2+ sites (feeds or news), or announced by an official source (research still
+    // needs facts confirmed on several pages, one of them primary).
+    .filter((c) => c.domains >= 2 || c.official || (coverage.get(c) ?? 0) >= 3)
+    .sort((a, b) => interest(b) - interest(a))
   if (!ranked.length) {
     await notify('no new article today', [`${items.length} feed items checked; no new official announcement or multi-site story was found.`])
     return { status: 'no-topic', written: [] }
@@ -78,7 +91,7 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
           publishedAt: i.publishedAt?.toISOString() ?? null,
         })) as unknown as Prisma.InputJsonValue,
         domains: c.domains,
-        score: c.score,
+        score: interest(c),
         status: 'SELECTED',
       },
       select: { id: true },
@@ -105,9 +118,11 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
         provider: env.WRITER_PROVIDER || 'local',
         autoPublish: false,
         seedSources: [
-          ...candidate.items.map((i) => ({ title: i.title, url: i.url })),
-          ...(await relatedLinks((candidate.items.find((i) => i.feed.official) ?? candidate.items[0]!).url)),
+          ...candidate.items.map((i) => ({ title: i.title, url: i.url, kind: i.feed.official ? ('official' as const) : ('news' as const) })),
+          // Web research follows a page's links itself; the feed-only research needs them up front.
+          ...(env.WEB_RESEARCH ? [] : await relatedLinks((candidate.items.find((i) => i.feed.official) ?? candidate.items[0]!).url)),
         ],
+        officialHosts: candidate.items.filter((i) => i.feed.official).map((i) => host(i.url)),
       })
       await prisma.researchTopic.update({ where: { id: row.id }, data: { status: 'WRITTEN', postId: result.postId } })
       written.push(`"${candidate.title}" — https://techsahi.com/admin/posts/${result.postId}/edit`)

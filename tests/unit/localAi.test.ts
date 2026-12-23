@@ -69,7 +69,7 @@ describe('feed research', () => {
     expect(rankTopics(items, ['Gemini 4 launches for developers'], now).every((c) => !/Gemini/.test(c.title))).toBe(true)
   })
 
-  it('skips customer stories, case studies and listicles (by URL, category or title)', () => {
+  it('skips customer stories, case studies, listicles and entertainment (by URL, category or title)', () => {
     const openai: Feed = { name: 'OpenAI', url: 'https://openai.com/news/rss.xml', category: 'technology', official: true }
     const item = (title: string, link: string, category = '') =>
       `<item><title>${title}</title><link>${link}</link><pubDate>Mon, 21 Dec 2026 06:00:00 GMT</pubDate>${category ? `<category><![CDATA[${category}]]></category>` : ''}</item>`
@@ -78,6 +78,7 @@ describe('feed research', () => {
       ${item('How Acme ships faster with Codex', 'https://openai.com/index/acme', 'Customer Stories')}
       ${item('70 of our most helpful tips and prompts of 2026', 'https://openai.com/index/tips')}
       ${item('[Editorial] Trust: The Foundation of a True AI Companion', 'https://openai.com/index/trust')}
+      ${item('Live-action Legend of Zelda gets first trailer', 'https://www.theverge.com/entertainment/1060930/zelda-trailer')}
       ${item('Highlights from Git 2.98', 'https://openai.com/index/git-2-98')}
     </channel></rss>`
     const items = parseFeed(xml, openai)
