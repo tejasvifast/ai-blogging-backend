@@ -7,6 +7,7 @@ import { generateArticle } from '../../ai/ai.service'
 import { isNearDuplicate } from '../../../utils/text'
 import { fetchFeeds, rankTopics, relatedLinks, type TopicCandidate } from '../../ai/research.local'
 import { newsCoverage } from '../../ai/websearch'
+import { topicTerms } from '../../ai/research.web'
 import { host } from '../../ai/webpage'
 
 /**
@@ -54,6 +55,17 @@ async function notify(subject: string, lines: string[]): Promise<void> {
     html: lines.map((l) => `<p>${l.replace(/</g, '&lt;')}</p>`).join(''),
     text: lines.join('\n'),
   })
+}
+
+/**
+ * Worth ~30 minutes of research: a specific title (3+ distinctive words — "Animating worlds"
+ * isn't searchable) covered by 2+ independent sites, since research needs facts confirmed by
+ * two publishers. With web research the coverage comes from Google News; an official post
+ * nobody else covered usually fails research.
+ */
+export function researchable(c: TopicCandidate, coverage: number): boolean {
+  if (topicTerms(c.title).length < 3) return false
+  return env.WEB_RESEARCH ? c.domains >= 2 || coverage >= 2 : c.domains >= 2 || c.official
 }
 
 /** One run at a time: the night run may still be going when the morning catch-up fires. */
@@ -113,9 +125,7 @@ async function writeDailyArticles(): Promise<{ status: string; written: string[]
   }
   const interest = (c: TopicCandidate) => c.score + Math.min(coverage.get(c) ?? 0, 10)
   const ranked = fresh
-    // Covered by 2+ sites (feeds or news), or announced by an official source (research still
-    // needs facts confirmed on several pages, one of them primary).
-    .filter((c) => c.domains >= 2 || c.official || (coverage.get(c) ?? 0) >= 3)
+    .filter((c) => researchable(c, coverage.get(c) ?? 0))
     .sort((a, b) => interest(b) - interest(a))
   if (!ranked.length) {
     await notify('no new article today', [`${items.length} feed items checked; no new official announcement or multi-site story was found.`])

@@ -57,9 +57,12 @@ const FIGURE_TOKEN =
 export const BENCHMARK_PHRASE =
   /\b\d+(?:\.\d+)?\s?[x×]\s+(?:faster|slower|quicker|more efficient|smaller|larger|higher|lower|throughput)\b|\b\d+(?:\.\d+)?\s?%\s+(?:faster|slower|less|lower|higher|more|smaller|fewer|improvement|reduction|better|quicker)\b|\b(?:req\/s|requests per second|ops\/s(?:ec)?|tokens\/s(?:ec)?|tokens per second)\b|\b\d+(?:\.\d+)?\s?ms\b/i
 
-/** Who/how wording that turns a number into an attributed measurement. */
+/**
+ * Who/how wording that turns a number into an attributed measurement — including a vendor
+ * stating its own figure ("Google says…", "Samsung announced…").
+ */
 const ATTRIBUTION =
-  /\b(?:benchmark(?:s|ed)?|measured|test(?:s|ed|ing)?|according to|reports?|reported|claims?|vendor|independent|study|paper|survey|found that|on (?:an? )?\S+ (?:machine|laptop|server|instance|VM)|hardware)\b/i
+  /\b(?:benchmark(?:s|ed)?|measured|test(?:s|ed|ing)?|according to|reports?|reported|claims?|vendor|independent|study|paper|survey|found that|says|said|announced|states|stated|estimates?|on (?:an? )?\S+ (?:machine|laptop|server|instance|VM)|hardware)\b/i
 
 const withoutCode = (md: string) => md.replace(/```[\s\S]*?```/g, '')
 

@@ -4,6 +4,7 @@ import { extractJson } from '../../utils/json'
 import { extractClaims, pageNumbers, type Claim } from './factcheck'
 import { passageFor, sourceIndex, type ClaimRow } from './claims'
 import { generate } from './providers'
+import { CROSSCHECK_SCHEMA, JUDGE, judgeWithRetry } from './judge'
 import type { ResearchSource } from './research'
 import { STOPWORDS, cleanTopic, isRelevant, topicTerms } from './research.web'
 import { PRIMARY_KINDS, host, readPage, type WebPage } from './webpage'
@@ -56,15 +57,19 @@ const JUDGE_SYSTEM =
 
 async function localJudge(claim: string, passage: string) {
   try {
-    const res = await generate({
-      provider: 'local',
-      model: env.LOCAL_AI_HELPER_MODEL || env.LOCAL_AI_MODEL,
-      system: JUDGE_SYSTEM,
-      messages: [{ role: 'user', content: `CLAIM: ${claim}\n\nPASSAGE: """${passage}"""` }],
-      maxTokens: 200,
-      temperature: 0,
+    const out = await judgeWithRetry('cross-check judge', async (seed) => {
+      const res = await generate({
+        provider: 'local',
+        model: env.LOCAL_AI_HELPER_MODEL || env.LOCAL_AI_MODEL,
+        system: JUDGE_SYSTEM,
+        messages: [{ role: 'user', content: `CLAIM: ${claim}\n\nPASSAGE: """${passage}"""` }],
+        maxTokens: 200,
+        jsonSchema: CROSSCHECK_SCHEMA,
+        ...JUDGE,
+        seed,
+      })
+      return extractJson<{ verdict?: string; why?: string }>(res.text)
     })
-    const out = extractJson<{ verdict?: string; why?: string }>(res.text)
     const verdict = out.verdict === 'supports' || out.verdict === 'contradicts' ? out.verdict : 'unrelated'
     return { verdict, why: String(out.why ?? '').slice(0, 200) } as const
   } catch (err) {

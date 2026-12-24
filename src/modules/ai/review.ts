@@ -9,6 +9,7 @@ import {
   verifyClaims,
   type VerifiedClaim, type FetchPage } from './factcheck'
 import { FACTCHECK_SYSTEM, factCheckPrompt } from './prompts/factcheck.prompt'
+import { EDITORIAL_SCHEMA, FACTCHECK_SCHEMA, JUDGE, judgeWithRetry } from './judge'
 import { EDITORIAL_SYSTEM, editorialPrompt } from './prompts/editorial.prompt'
 import { generate } from './providers'
 import type { AIProviderName, GenerateResult } from './providers/types'
@@ -41,6 +42,8 @@ export interface ArticleReviewResult {
 }
 
 const MAX_FACTCHECK_CLAIMS = 40
+/** Evidence sent to the fact check (~6k tokens), so the prompt always fits the context. */
+const MAX_EVIDENCE_CHARS = 24_000
 const VERDICTS = new Set(['supported', 'overstated', 'unsupported'])
 
 /** Separate fact-check pass on the research model. Null if unusable (the review then needs a human). */
@@ -70,41 +73,55 @@ async function runFactCheck(
 ): Promise<FactCheckFinding[] | null> {
   if (!claims.length) return []
   if (!evidence) return null
+  // A separate call with its own role; on the local setup the helper model if one is set,
+  // deterministic and schema-constrained (valid JSON, same verdict on every review).
+  const local = env.DEFAULT_AI_PROVIDER === 'local'
   try {
-    // A separate call with its own role; on the local setup the helper model if one is set.
-    const local = env.DEFAULT_AI_PROVIDER === 'local'
-    const res = await generate({
-      ...(local
-        ? { provider: 'local' as const, model: env.LOCAL_AI_HELPER_MODEL || env.LOCAL_AI_MODEL }
-        : { model: env.RESEARCH_AI_MODEL }),
-      system: FACTCHECK_SYSTEM,
-      messages: factCheckPrompt({
-        topic,
-        claims: claims.slice(0, MAX_FACTCHECK_CLAIMS),
-        evidence,
-      }),
-      maxTokens: 8000,
+    return await judgeWithRetry('fact-check pass', async (seed) => {
+      const res = await generate({
+        ...(local
+          ? { provider: 'local' as const, model: env.LOCAL_AI_HELPER_MODEL || env.LOCAL_AI_MODEL, jsonSchema: FACTCHECK_SCHEMA, ...JUDGE, seed }
+          : { model: env.RESEARCH_AI_MODEL }),
+        system: FACTCHECK_SYSTEM,
+        messages: factCheckPrompt({
+          topic,
+          claims: claims.slice(0, MAX_FACTCHECK_CLAIMS),
+          evidence: evidence.slice(0, MAX_EVIDENCE_CHARS),
+        }),
+        maxTokens: 3000,
+      })
+      onUsage?.(res)
+      const json = extractJson<{ findings?: unknown[] }>(res.text)
+      const findings = (json.findings ?? [])
+        .filter((f): f is Record<string, unknown> => Boolean(f) && typeof f === 'object')
+        .filter((f) => VERDICTS.has(String(f.verdict)))
+        .map((f) => ({
+          claim: String(f.claim ?? '').slice(0, 300),
+          verdict: f.verdict as FactCheckFinding['verdict'],
+          why: String(f.why ?? '').slice(0, 300),
+        }))
+      // Claims to check but no verdicts back: the pass didn't happen — never read it as "all fine".
+      if (!findings.length) throw new Error(`fact-check pass returned no findings for ${claims.length} claim(s)`)
+      return findings
     })
-    onUsage?.(res)
-    const json = extractJson<{ findings?: unknown[] }>(res.text)
-    const findings = (json.findings ?? [])
-      .filter((f): f is Record<string, unknown> => Boolean(f) && typeof f === 'object')
-      .filter((f) => VERDICTS.has(String(f.verdict)))
-      .map((f) => ({
-        claim: String(f.claim ?? '').slice(0, 300),
-        verdict: f.verdict as FactCheckFinding['verdict'],
-        why: String(f.why ?? '').slice(0, 300),
-      }))
-    // Claims to check but no verdicts back: the pass didn't happen — never read it as "all fine".
-    if (!findings.length) {
-      logger.warn('fact-check pass returned no findings', { topic, claims: claims.length })
-      return null
-    }
-    return findings
   } catch (err) {
     logger.warn('fact-check pass failed', { topic, error: String(err) })
     return null
   }
+}
+
+const words = (text: string) => new Set(text.toLowerCase().match(/[a-z0-9][a-z0-9.%$₹-]{2,}/g) ?? [])
+
+/** True when one sentence of the article carries at least 60% of the claim's words. */
+export function madeInArticle(claim: string, article: string): boolean {
+  const want = words(claim)
+  if (want.size < 3) return false
+  return article.split(/(?<=[.!?])\s+|\n+/).some((sentence) => {
+    const have = words(sentence)
+    let hit = 0
+    for (const w of want) if (have.has(w)) hit++
+    return hit / want.size >= 0.6
+  })
 }
 
 /** Editorial checklist pass (writer-side model). Null if the model's reply is unusable. */
@@ -115,15 +132,21 @@ export async function scoreEditorial(
   onUsage?: (r: GenerateResult) => void,
   provider?: AIProviderName,
 ): Promise<EditorialScores | null> {
+  // The checklist judges the article body; the Sources list adds nothing to judge.
+  const body = article.split(/^##\s+(?:Sources|References)\b/im)[0] ?? article
+  const local = (provider ?? env.DEFAULT_AI_PROVIDER) === 'local'
   try {
-    const res = await generate({
-      ...(provider ? { provider } : {}),
-      system: EDITORIAL_SYSTEM,
-      messages: editorialPrompt({ topic, article, factSheet }),
-      maxTokens: 1200,
+    const s = await judgeWithRetry('editorial checklist', async (seed) => {
+      const res = await generate({
+        ...(provider ? { provider } : {}),
+        ...(local ? { jsonSchema: EDITORIAL_SCHEMA, ...JUDGE, seed } : {}),
+        system: EDITORIAL_SYSTEM,
+        messages: editorialPrompt({ topic, article: body, factSheet }),
+        maxTokens: 800,
+      })
+      onUsage?.(res)
+      return extractJson<EditorialScores>(res.text)
     })
-    onUsage?.(res)
-    const s = extractJson<EditorialScores>(res.text)
     const num = (v: unknown) => (typeof v === 'number' ? v : Number(v) || 0)
     const list = (v: unknown) => (Array.isArray(v) ? v.map(String).slice(0, 20) : [])
     return {
@@ -133,7 +156,8 @@ export async function scoreEditorial(
       readability: num(s.readability),
       transparency: num(s.transparency),
       practicalValue: num(s.practicalValue),
-      unsupportedClaims: list(s.unsupportedClaims),
+      // Only claims the article actually makes (models sometimes list ones it doesn't).
+      unsupportedClaims: list(s.unsupportedClaims).filter((c) => madeInArticle(c, body)),
       uncertainties: list(s.uncertainties),
       ...(typeof s.primaryKeyword === 'string' ? { primaryKeyword: s.primaryKeyword } : {}),
       secondaryKeywords: list(s.secondaryKeywords),

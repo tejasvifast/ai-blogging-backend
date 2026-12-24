@@ -62,10 +62,12 @@ class LocalProvider implements AIProvider {
       messages,
       stream: false,
       think: false,
+      ...(params.jsonSchema ? { format: params.jsonSchema } : {}),
       options: {
         num_ctx: params.contextTokens ?? env.LOCAL_AI_CTX,
         num_predict: params.maxTokens ?? 2048,
         ...(params.temperature !== undefined ? { temperature: params.temperature } : {}),
+        ...(params.seed !== undefined ? { seed: params.seed } : {}),
       },
     })
     let status = 0

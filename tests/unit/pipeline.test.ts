@@ -96,6 +96,8 @@ type Script = {
   section?: (h2: string) => string
   scores?: Record<string, unknown>
   factCheck?: Array<{ claim: string; verdict: string; why: string }>
+  /** Reply to the automatic revision (JSON edits). */
+  revision?: string
 }
 const usage = { promptTokens: 1, completionTokens: 1, totalTokens: 2 }
 const goodScores = {
@@ -124,8 +126,10 @@ function scriptModel(s: Script = {}) {
     }
     if (system.includes('SEO specialist'))
       return reply(JSON.stringify({ metaTitle: 'Post-Quantum Crypto Explained', metaDescription: 'What changed and what to do next.', keywords: ['pqc'], excerpt: 'What changed.' }))
-    // The automatic revision: return the article unchanged (what was flagged is the mock's job).
-    if (prompt.startsWith('An editor checked the article')) return reply(prompt.split('ARTICLE:\n')[1] ?? '')
+    // The automatic revision returns exact edits (patch mode); by default it rewords one sentence
+    // without changing any fact (what was flagged is the mock's job).
+    if (prompt.startsWith('An editor checked the article'))
+      return reply(s.revision ?? JSON.stringify({ edits: [{ find: 'for the section on what changed.', replace: 'for the section about what changed.' }] }))
     const h2 = prompt.match(/^## (.+)$/m)?.[1]
     if (h2) return reply((s.section ?? okSection)(h2))
     return reply(s.intro ?? `Post-quantum cryptography is now standardised ([NIST](${NIST})). ${filler('the introduction')}`)
@@ -255,12 +259,23 @@ describe('publishing workflow', () => {
       expect(saveClaimRecords).toHaveBeenCalledWith('post1', 'crosscheck', clean.rows)
     })
 
-    it('stops after two revision rounds (one on the local writer); never passes while blocked', async () => {
+    it('a revision that does not improve the review is discarded and stops the rounds', async () => {
       ;(crossCheckArticle as jest.Mock).mockResolvedValue(blocked)
+      scriptModel()
+      await expect(run()).resolves.toMatchObject({ status: 'DRAFT', reviewStatus: 'NEEDS_REVISION' })
+      expect(revisions()).toHaveLength(1)
+      expect(created().reviews.create.note).toMatch(/discarded \(it reviewed no better/)
+    })
+
+    it('at most two revision rounds (one on the local writer); never passes while blocked', async () => {
+      // Round 1 fixes one of two problems (kept); round 2 fixes nothing (discarded) — stop.
+      const twoProblems = { ...blocked, problems: [...blocked.problems, '- "ML-KEM is new" — another source states otherwise: https://example.org/y'] }
+      ;(crossCheckArticle as jest.Mock).mockResolvedValueOnce(twoProblems).mockResolvedValue(blocked)
       scriptModel()
       await expect(run()).resolves.toMatchObject({ status: 'DRAFT', reviewStatus: 'NEEDS_REVISION' })
       expect(revisions()).toHaveLength(2)
       expect(created().reviews.create.reasons.join()).toMatch(/contradicted by another source/)
+      expect(created().content).toContain('for the section about what changed.')
 
       jest.clearAllMocks()
       ;(researchTopicWeb as jest.Mock).mockResolvedValue(researched)
@@ -318,10 +333,19 @@ describe('publishing workflow', () => {
     expect(prisma.post.create).not.toHaveBeenCalled()
   })
 
-  it('a figure the cited source page does not contain → NEEDS_REVISION', async () => {
+  it('a figure the cited source page does not contain is removed (the revision could not fix it) → PASS without it', async () => {
     scriptModel({ section: (h2) => `${okSection(h2)}\n\nAbout 64% of agencies have migrated ([NIST](${NIST})).` })
-    await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
+    await expect(run()).resolves.toMatchObject({ status: 'DRAFT', reviewStatus: 'PASS' })
+    expect(created().content).not.toContain('64%')
+    expect(created().reviews.create.note).toMatch(/Removed sentences that could not be verified/)
+  })
+
+  it('unverifiable claims that make up much of the article are not removed → NEEDS_REVISION', async () => {
+    const bad = (h2: string) => `${h2} grew 64% in 2025, 71% in 2026 and 83% in 2027 according to analysts who tracked every migration plan across the sector ([NIST](${NIST})).`
+    scriptModel({ section: (h2) => `## ${h2}\n\n${bad(h2)} ${bad(h2 + ' adoption')} ${bad(h2 + ' spending')}\n\n${okSection(h2).split('\n\n')[1]}` })
+    await run()
     expect(created().reviewStatus).toBe('NEEDS_REVISION')
+    expect(created().content).toContain('64%')
   })
 
   it('a figure contradicted by both its source and the fact check → FAIL', async () => {
@@ -334,10 +358,17 @@ describe('publishing workflow', () => {
     expect(created().status).toBe('DRAFT')
   })
 
-  it('an unattributed benchmark → NEEDS_REVISION', async () => {
+  it('an unattributed benchmark the revision does not fix is removed → PASS without it', async () => {
     scriptModel({ section: (h2) => `${okSection(h2)}\n\nML-KEM is 3x faster than RSA ([NIST](${NIST})).` })
     await run()
-    expect(created().reviewStatus).toBe('NEEDS_REVISION')
+    expect(created().reviewStatus).toBe('PASS')
+    expect(created().content).not.toContain('3x faster')
+  })
+
+  it('a vendor figure attributed in the sentence is not an unattributed benchmark', async () => {
+    scriptModel({ section: (h2) => `${okSection(h2)}\n\nNIST says ML-KEM is 3x faster than RSA in its own tests ([NIST](${NIST})).` })
+    await run()
+    expect(created().reviews.create.reasons.join()).not.toMatch(/benchmark/)
   })
 
   it('fails the job on refusal text — nothing is saved', async () => {
@@ -352,10 +383,10 @@ describe('publishing workflow', () => {
     expect(prisma.post.create).not.toHaveBeenCalled()
   })
 
-  it('an unsourced statistic → NEEDS_REVISION, never published', async () => {
+  it('an unsourced statistic is removed, never published as written', async () => {
     scriptModel({ section: (h2) => `${okSection(h2)}\n\nAbout 64% of companies have started migrating.` })
     await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
-    expect(created().reviewStatus).toBe('NEEDS_REVISION')
+    expect(created().content).not.toContain('64% of companies')
     expect(created().publishedAt).toBeNull()
   })
 

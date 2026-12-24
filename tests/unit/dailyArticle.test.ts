@@ -31,7 +31,7 @@ import { env } from '../../src/config/env'
 import { generateArticle } from '../../src/modules/ai/ai.service'
 import { rankTopics } from '../../src/modules/ai/research.local'
 import { sendEmail } from '../../src/utils/email'
-import { nextPublishSlot, runDailyLocalArticle } from '../../src/modules/scheduler/jobs/dailyLocalArticle.job'
+import { nextPublishSlot, researchable, runDailyLocalArticle } from '../../src/modules/scheduler/jobs/dailyLocalArticle.job'
 
 const ist = (iso: string) => new Date(`${iso}+05:30`)
 
@@ -47,6 +47,17 @@ describe('nextPublishSlot', () => {
     expect(nextPublishSlot(now, [])).toEqual(ist('2026-12-25T19:10:00'))
     expect(nextPublishSlot(now, [ist('2026-12-25T18:00:00')])).toEqual(ist('2026-12-25T20:00:00'))
     expect(nextPublishSlot(now, [ist('2026-12-25T19:10:00')])).toEqual(ist('2026-12-25T21:10:00'))
+  })
+})
+
+describe('researchable', () => {
+  const topic = (title: string, domains: number, official = true) =>
+    ({ title, category: 'technology', items: [], domains, official, score: 1 }) as never
+  it('skips vague titles and stories only one site covered', () => {
+    expect(researchable(topic('Animating worlds', 3), 9)).toBe(false)
+    expect(researchable(topic('Samsung unveils Bespoke AI fridge at CES', 1), 1)).toBe(false)
+    expect(researchable(topic('Samsung unveils Bespoke AI fridge at CES', 1), 2)).toBe(true)
+    expect(researchable(topic('Samsung unveils Bespoke AI fridge at CES', 2, false), 0)).toBe(true)
   })
 })
 

@@ -16,6 +16,10 @@ export interface GenerateParams {
   temperature?: number | undefined
   /** Local model only: context window for this call (default LOCAL_AI_CTX). */
   contextTokens?: number | undefined
+  /** Local model only: JSON schema the reply must follow (Ollama structured outputs). */
+  jsonSchema?: Record<string, unknown> | undefined
+  /** Local model only: fixed sampling seed, so a check gives the same verdict every time. */
+  seed?: number | undefined
 }
 
 export interface TokenUsage {

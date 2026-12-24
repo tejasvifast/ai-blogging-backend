@@ -40,6 +40,16 @@ describe('local provider', () => {
     expect(JSON.parse(lastBody)).toMatchObject({ think: false, stream: false })
   })
 
+  it('judging calls send a JSON schema (valid replies) and a fixed seed at temperature 0 (same verdict every time)', async () => {
+    reply = { status: 200, body: JSON.stringify({ message: { content: '{"verdict":"supports","why":"same"}' } }) }
+    const schema = { type: 'object', properties: { verdict: { type: 'string' } } }
+    await generate({ messages: [{ role: 'user', content: 'judge' }], jsonSchema: schema, temperature: 0, seed: 7 })
+    expect(JSON.parse(lastBody)).toMatchObject({ format: schema, options: { temperature: 0, seed: 7 } })
+    // Writing calls stay free-form.
+    await generate({ messages: [{ role: 'user', content: 'write' }] })
+    expect(JSON.parse(lastBody)).not.toHaveProperty('format')
+  })
+
   it('never falls back to a paid API when the local model fails, and keeps the real cause', async () => {
     reply = { status: 404, body: '{"error":"model not found"}' }
     const paid = jest.spyOn(anthropicProvider, 'generate')

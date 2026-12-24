@@ -26,9 +26,10 @@ CLAIMS FROM THE ARTICLE:
 ${list.join('\n')}
 
 For each claim decide:
-- "supported": the evidence states it (same number/date/spec/version, same meaning)
-- "overstated": the evidence supports a weaker or narrower claim (e.g. vendor benchmark presented as general fact, "up to" dropped, a prediction stated as fact, one study generalised)
+- "supported": the evidence states it (same number/date/spec/version, same meaning). A claim the article attributes to its source ("Google says…", "according to Samsung…") is supported when the evidence shows that source said it — the attribution already marks it as the source's claim, not an independent fact.
+- "overstated": the article says more than the evidence: a vendor figure presented as an independent fact (no attribution), "up to" or a condition dropped, a plan or prediction stated as done, one study generalised, certainty added
 - "unsupported": the evidence doesn't contain it, or contradicts it
+Advice, recommendations and explanations that state no number, date or specific fact are "supported" unless they contradict the evidence.
 
 Return ONLY:
 {"findings":[{"claim":"<the claim text, shortened>","verdict":"supported"|"overstated"|"unsupported","why":"<one short sentence>"}]}`,

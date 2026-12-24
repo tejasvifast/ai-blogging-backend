@@ -1,6 +1,7 @@
 import { env } from '../../config/env'
 import { OUTDATED_MONTHS } from './claims'
 import { logger } from '../../config/logger'
+import { BRIEF_SCHEMA, EXTRACT_SCHEMA } from './judge'
 import { extractJson, salvageArrayObjects } from '../../utils/json'
 import { generate } from './providers'
 import { chatWithTools, type LocalTool, type ToolCall } from './providers/local.provider'
@@ -284,6 +285,7 @@ export async function researchTopicWeb(args: {
         model,
         messages: [{ role: 'user', content: extractPrompt(topic, page.finalUrl, page.text.slice(0, MAX_CHARS_PER_SOURCE)) }],
         maxTokens: 800,
+        jsonSchema: EXTRACT_SCHEMA,
         temperature: 0.1,
       })
       // A long page can hit the output limit mid-list: keep every complete fact.
@@ -443,6 +445,7 @@ export async function researchTopicWeb(args: {
       model,
       messages: [{ role: 'user', content: briefPrompt(topic + (args.angle ? ` — ${args.angle}` : ''), kept.map((f) => `- ${f.claim}`).join('\n')) }],
       maxTokens: 700,
+      jsonSchema: BRIEF_SCHEMA,
       temperature: 0.2,
     })
     planned = extractJson<Record<string, unknown>>(res.text)

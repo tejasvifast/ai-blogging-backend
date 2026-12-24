@@ -23,7 +23,7 @@ import { sectionPrompt, introPrompt } from './prompts/article.prompt'
 import { SEO_SYSTEM, seoPrompt, type SeoMetadata } from './prompts/seo.prompt'
 import { faqPrompt } from './prompts/faq.prompt'
 import { findCoverImage } from './image.service'
-import { assessResearch, formatFactSheet, researchTopic, type ResearchSource } from './research'
+import { assessResearch, formatFactSheet, researchTopic, type FactSheet, type ResearchSource } from './research'
 import { appendSourcesSection, checkArticleQuality, clampAtWord } from './quality'
 import { researchRecord, reviewArticle, scoreEditorial, type ArticleReviewResult } from './review'
 import { researchTopicLocal } from './research.local'
@@ -32,6 +32,7 @@ import { researchClaimRows } from './claims'
 import { saveClaimRecords, saveSources } from './evidence.service'
 import { crossCheckArticle, withCrossCheck } from './crosscheck'
 import { revisePrompt } from './prompts/revise.prompt'
+import { applyEdits, evidenceFor, flaggedSentences, parseEdits, removeSentences } from './repair'
 import { triggerRevalidation, postPaths } from '../revalidation/revalidation.service'
 
 export interface GenerateArticleInput {
@@ -69,20 +70,44 @@ export interface GenerateArticleInput {
 const RANK = { FAIL: 0, NEEDS_REVISION: 1, PASS: 2 } as const
 
 /** What the automatic revision must fix: flagged claims, with why. Empty = nothing it can fix. */
-export function revisionProblems(review: ArticleReviewResult, unsupported: string[] = [], extra: string[] = []): string[] {
+export function revisionProblems(
+  review: ArticleReviewResult,
+  unsupported: string[] = [],
+  extra: string[] = [],
+  sheet: FactSheet | null = null,
+): string[] {
+  // Each claim comes with what the research says about it, so the fix is exact, not a guess.
+  const withEvidence = (line: string, text: string, urls: string[] = []) => {
+    if (!sheet) return line
+    const evidence = evidenceFor(text, urls, sheet)
+    return [line, ...(evidence.length ? evidence.map((e) => `    evidence: ${e}`) : ['    evidence: none in the research'])].join('\n')
+  }
   const lines = [
     ...review.claims
       .filter((c) => c.verdict === 'not_found' || c.verdict === 'unsourced')
-      .map((c) => `- "${c.text}" — ${c.verdict === 'unsourced' ? 'no source link' : `not on the cited page: ${c.missing.join(', ')}`}`),
+      .map((c) =>
+        withEvidence(
+          `- "${c.text}" — ${c.verdict === 'unsourced' ? 'no source link' : `not on the cited page: ${c.missing.join(', ')}`}`,
+          c.text,
+          c.urls,
+        ),
+      ),
     ...(review.factCheck ?? [])
       .filter((f) => f.verdict !== 'supported')
-      .map((f) => `- "${f.claim}" — fact check: ${f.verdict}${f.why ? ` (${f.why})` : ''}`),
-    ...review.unattributedBenchmarks.map((b) => `- "${b}" — performance figure without who measured it`),
+      .map((f) => withEvidence(`- "${f.claim}" — fact check: ${f.verdict}${f.why ? ` (${f.why})` : ''}`, f.claim)),
+    ...review.unattributedBenchmarks.map(
+      (b) => `- "${b}" — performance figure without who measured it: write "<company> says …" when the company measured it, or remove the figure`,
+    ),
     ...review.records.filter((r) => r.status === 'OUTDATED').map((r) => `- "${r.text}" — ${r.note ?? 'source may be out of date'}`),
-    ...unsupported.map((u) => `- "${u}" — not supported by the research`),
+    ...unsupported.map((u) => withEvidence(`- "${u}" — not supported by the research`, u)),
     ...extra,
   ]
   return [...new Set(lines)].slice(0, 15)
+}
+
+/** Ranks a review for "did the revision help": status first, then fewer flagged problems. */
+export function reviewScore(review: ArticleReviewResult, problems: number): number {
+  return RANK[review.status] * 1000 - problems * 10 - review.reasons.length
 }
 
 /** A revision is usable only if it is complete and adds no links the original didn't have. */
@@ -424,47 +449,58 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     let { scores, review, cross } = await runReview(content)
 
     // ── Automatic revision of the flagged claims, then review again ──
-    // Up to two rounds with a hosted writer (one on the slow local model). A round is kept only
-    // if the revised article reviews at least as well; nothing is published without passing.
+    // Up to two rounds with a hosted writer (one on the slow local model). The writer returns
+    // exact edits (patch mode) with the evidence for each problem; a round is kept only if the
+    // article reviews better. Nothing is published without passing.
     const notes: string[] = []
     const rounds = writer === 'local' ? 1 : 2
+    const problemsOf = (r: typeof review, sc: typeof scores, cc: typeof cross) =>
+      revisionProblems(r, sc?.unsupportedClaims, cc?.problems, sheet)
+    const accept = async (revised: string, label: string) => {
+      const second = await runReview(revised)
+      const kept =
+        reviewScore(second.review, problemsOf(second.review, second.scores, second.cross).length) >
+        reviewScore(review, problemsOf(review, scores, cross).length)
+      notes.push(kept ? `${label}. Before: ${review.reasons.join('; ')}` : `${label} discarded (it reviewed no better: ${second.review.reasons.join('; ')})`)
+      if (kept) {
+        content = revised
+        ;({ scores, review, cross } = second)
+      }
+      return kept
+    }
+    const rebuild = (head: string) => {
+      const withSources = appendSourcesSection(head, sheet.sources)
+      const d2 = affiliateDisclosure(withSources)
+      return sanitizeHtml(d2 ? `${withSources}\n\n${d2}` : withSources)
+    }
+    const headOf = (md: string) => {
+      const cut = md.search(/^##\s+(?:Sources|References)\b/im)
+      return (cut >= 0 ? md.slice(0, cut) : md).replace(disclosure ?? '\u0000', '').trimEnd()
+    }
     for (let round = 1; round <= rounds && env.AUTO_REVIEW && review.status === 'NEEDS_REVISION'; round++) {
-      const problems = revisionProblems(review, scores?.unsupportedClaims, cross?.problems)
+      const problems = problemsOf(review, scores, cross)
       if (!problems.length) break
       stage(`revising (round ${round}, ${problems.length} flagged claim(s))`)
       let kept = false
       try {
-        const cut = content.search(/^##\s+(?:Sources|References)\b/im)
-        const head = (cut >= 0 ? content.slice(0, cut) : content).replace(disclosure ?? '\u0000', '').trimEnd()
+        const head = headOf(content)
         const res = usage.record(
           await generate({
             provider: writer,
             model: contentModel,
             system,
             messages: revisePrompt(head, problems),
-            maxTokens: 4000,
+            maxTokens: 1500,
             contextTokens: 16384,
             temperature: 0.3,
           }),
         )
-        const revisedHead = normalizeCitations(res.text.replace(/^```(?:markdown|md)?\s*|\s*```$/g, '').trim())
-        if (acceptableRevision(head, revisedHead, allH2s, sheet.sources.map((s) => s.url))) {
-          const withSources = appendSourcesSection(revisedHead, sheet.sources)
-          const d2 = affiliateDisclosure(withSources)
-          const revised = sanitizeHtml(d2 ? `${withSources}\n\n${d2}` : withSources)
-          const second = await runReview(revised)
-          kept =
-            RANK[second.review.status] > RANK[review.status] ||
-            (RANK[second.review.status] === RANK[review.status] && second.review.reasons.length <= review.reasons.length)
-          notes.push(
-            kept
-              ? `Automatically revised (round ${round}, ${problems.length} flagged claim(s)). Before: ${review.reasons.join('; ')}`
-              : `Revision round ${round} discarded (it reviewed worse: ${second.review.reasons.join('; ')})`,
-          )
-          if (kept) {
-            content = revised
-            ;({ scores, review, cross } = second)
-          }
+        const { text, applied } = applyEdits(head, parseEdits(res.text))
+        const revisedHead = normalizeCitations(text)
+        if (!applied) {
+          notes.push(`Revision round ${round}: no usable edits`)
+        } else if (acceptableRevision(head, revisedHead, allH2s, sheet.sources.map((s) => s.url))) {
+          kept = await accept(rebuild(revisedHead), `Revised automatically (round ${round}, ${applied} edit(s) for ${problems.length} problem(s))`)
         } else {
           notes.push(`Revision round ${round} discarded (incomplete, shortened or added links)`)
         }
@@ -473,6 +509,17 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
       }
       logger.info('automatic revision', { topic: input.topic, round, note: notes.at(-1), status: review.status })
       if (!kept) break
+    }
+    // Last, model-free step: remove sentences that still can't be verified, if the article
+    // stays complete — accuracy before length.
+    if (env.AUTO_REVIEW && review.status === 'NEEDS_REVISION') {
+      const head = headOf(content)
+      const trimmed = removeSentences(head, flaggedSentences(head, review))
+      if (trimmed && checkArticleQuality(trimmed, { expectedH2s: allH2s }).hardFailures.length === 0) {
+        stage('removing unverified sentences')
+        await accept(rebuild(trimmed), 'Removed sentences that could not be verified')
+        logger.info('unverified sentences removed', { topic: input.topic, note: notes.at(-1), status: review.status })
+      }
     }
     const revisionNote = notes.length ? notes.join(' | ') : null
     const report = review.report

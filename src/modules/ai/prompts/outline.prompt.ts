@@ -45,6 +45,7 @@ Requirements:
 - H3s only where a section genuinely has distinct parts (0 to 2 per H2; use [] otherwise). For a "best X" topic, use one H3 per product, at most 5 products, and only products the research shows are real and current.
 - Product/buying guides: start with a quick comparison ("At a glance") section with approximate India prices and where each is sold, and include a short "How we chose" note (research-based, no hands-on testing).
 - Plan at least one practical element: a worked example, a checklist, commands/code, or a "when not to use" list.
+- News: the last H2 is "What it means for you" — concrete reader actions the research supports: who it affects, availability and price (India first, or say it isn't confirmed for India), what to do or watch for now.
 - No two sections may cover the same ground.
 - No sections that need live data you don't have (today's deals, discounts, stock, exact current prices).
 - FAQ only if genuinely useful: 0 to 3 questions real readers ask that the sections don't already answer (use [] otherwise).

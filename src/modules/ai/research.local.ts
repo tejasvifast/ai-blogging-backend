@@ -1,5 +1,6 @@
 import { env } from '../../config/env'
 import { logger } from '../../config/logger'
+import { BRIEF_SCHEMA, EXTRACT_SCHEMA } from './judge'
 import { extractJson, salvageArrayObjects } from '../../utils/json'
 import { isNearDuplicate } from '../../utils/text'
 import { fetchPageText } from './factcheck'
@@ -283,6 +284,7 @@ export async function researchTopicLocal(args: {
         model,
         messages: [{ role: 'user', content: extractPrompt(args.topic, seed.url, page.text.slice(0, MAX_CHARS_PER_SOURCE)) }],
         maxTokens: 900,
+        jsonSchema: EXTRACT_SCHEMA,
         temperature: 0.1,
       })
       let list: Array<Record<string, unknown>>
@@ -312,6 +314,7 @@ export async function researchTopicLocal(args: {
       model,
       messages: [{ role: 'user', content: briefPrompt(args.topic + (args.angle ? ` — ${args.angle}` : ''), verified.map((f) => `- ${f.claim} (${f.source})`).join('\n')) }],
       maxTokens: 700,
+      jsonSchema: BRIEF_SCHEMA,
       temperature: 0.2,
     })
     planned = extractJson<Record<string, unknown>>(res.text)
