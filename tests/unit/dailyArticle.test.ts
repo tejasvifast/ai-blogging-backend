@@ -10,6 +10,7 @@ jest.mock('../../src/config/database', () => ({
       findMany: jest.fn(async () => []),
       create: jest.fn(async () => ({ id: 'row' })),
       update: jest.fn(async () => ({})),
+      updateMany: jest.fn(async () => ({ count: 0 })),
     },
     post: { findMany: jest.fn(async () => []) },
     user: { findFirst: jest.fn(async () => ({ id: 'admin' })) },
@@ -97,6 +98,19 @@ describe('runDailyLocalArticle', () => {
     const notes = (prisma.researchTopic.update as jest.Mock).mock.calls.map((c) => c[0].data.note)
     expect(notes[0]).toMatch(/^cross-checking claims on the web \(since \d\d:\d\d IST\)$/)
     expect(notes.at(-1)).toMatch(/^passed — goes live \d{4}-\d\d-\d\d \d\d:\d\d IST$/)
+  })
+
+  it('topics left "in progress" by a stopped run are marked interrupted and can be tried again', async () => {
+    e.DAILY_ARTICLES = 1
+    ;(generateArticle as jest.Mock).mockResolvedValue({ postId: 'p', slug: 's', status: 'SCHEDULED', reviewStatus: 'PASS' })
+    await runDailyLocalArticle()
+    expect(prisma.researchTopic.updateMany).toHaveBeenCalledWith({
+      where: { day: expect.any(String), status: 'SELECTED' },
+      data: { status: 'INTERRUPTED', note: expect.stringMatching(/interrupted/) },
+    })
+    // Interrupted topics aren't in the "already tried" list.
+    const tried = (prisma.researchTopic.findMany as jest.Mock).mock.calls[0][0].where.status.in
+    expect(tried).not.toContain('INTERRUPTED')
   })
 
   it('without DAILY_AUTO_PUBLISH, articles wait for the editor and get no slot', async () => {

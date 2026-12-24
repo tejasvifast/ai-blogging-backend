@@ -75,6 +75,13 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
 async function writeDailyArticles(): Promise<{ status: string; written: string[] }> {
   const day = istDay()
   const target = env.DAILY_ARTICLES
+  // Topics still "in progress" belong to a run that was stopped (restart or deploy) — only one
+  // run goes at a time. Mark them, so they aren't shown as running; they can be tried again.
+  const { count: interrupted } = await prisma.researchTopic.updateMany({
+    where: { day, status: 'SELECTED' },
+    data: { status: 'INTERRUPTED', note: 'interrupted — the server restarted during this topic' },
+  })
+  if (interrupted) logger.info('marked topics of a stopped run as interrupted', { day, interrupted })
   const doneToday = await prisma.researchTopic.count({ where: { day, status: 'WRITTEN' } })
   if (doneToday >= target) {
     logger.info('daily articles already written today — skipping', { day, doneToday })
