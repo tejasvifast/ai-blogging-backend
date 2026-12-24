@@ -10,8 +10,10 @@ export const JOB_PUBLISH_SCHEDULED = 'publish-scheduled'
 export const JOB_CLEANUP_DRAFTS = 'cleanup-drafts'
 /** Post-publication accuracy re-check of live articles (TECHSAHI_QUALITY_STANDARDS.md §7). */
 export const JOB_RECHECK_PUBLISHED = 'recheck-published'
-/** One ₹0 local-model article a day (DAILY_LOCAL_ARTICLE). */
+/** Daily articles: local research and checks, WRITER_PROVIDER writes (DAILY_LOCAL_ARTICLE). */
 export const JOB_DAILY_LOCAL_ARTICLE = 'daily-local-article'
+/** Scheduler id of the morning catch-up run of the same job (fills what the night run missed). */
+const DAILY_CATCHUP_SCHEDULER = 'daily-local-article-catchup'
 /** One-off: research trending ideas for a topic campaign. */
 export const JOB_CAMPAIGN_RESEARCH = 'campaign-research'
 
@@ -57,15 +59,22 @@ export async function registerMaintenanceSchedules(): Promise<void> {
   } else {
     await schedulerQueue.removeJobScheduler(JOB_RECHECK_PUBLISHED)
   }
-  // Night run (01:30 IST) so CPU inference doesn't slow the site for readers.
+  // Night run (01:30 IST) so CPU inference doesn't slow the site for readers, and a morning
+  // catch-up (08:30 IST) that tops up to DAILY_ARTICLES when the night run got fewer.
   if (env.DAILY_LOCAL_ARTICLE) {
     await schedulerQueue.upsertJobScheduler(
       JOB_DAILY_LOCAL_ARTICLE,
       { pattern: '30 1 * * *', tz: 'Asia/Kolkata' },
       { name: JOB_DAILY_LOCAL_ARTICLE, opts: { attempts: 1 } },
     )
+    await schedulerQueue.upsertJobScheduler(
+      DAILY_CATCHUP_SCHEDULER,
+      { pattern: '30 8 * * *', tz: 'Asia/Kolkata' },
+      { name: JOB_DAILY_LOCAL_ARTICLE, opts: { attempts: 1 } },
+    )
   } else {
     await schedulerQueue.removeJobScheduler(JOB_DAILY_LOCAL_ARTICLE)
+    await schedulerQueue.removeJobScheduler(DAILY_CATCHUP_SCHEDULER)
   }
   logger.info(
     'maintenance schedules registered (publish-scheduled: */5m, cleanup-drafts: 3AM, recheck-published: ' + (env.DEFAULT_AI_PROVIDER === 'local' ? '05:00 IST local audit)' : 'manual)'),

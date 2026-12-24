@@ -32,6 +32,10 @@ jest.mock('../../src/modules/ai/evidence.service', () => ({
   saveSources: jest.fn(async () => new Map()),
   saveClaimRecords: jest.fn(async () => undefined),
 }))
+jest.mock('../../src/modules/ai/crosscheck', () => ({
+  ...jest.requireActual('../../src/modules/ai/crosscheck'),
+  crossCheckArticle: jest.fn(async () => ({ claims: [], blocking: [], problems: [], rows: [], log: [] })),
+}))
 jest.mock('../../src/modules/ai/image.service', () => ({ findCoverImage: jest.fn(async () => null) }))
 jest.mock('../../src/modules/ai/links', () => ({
   ...jest.requireActual('../../src/modules/ai/links'),
@@ -50,6 +54,7 @@ import { generateArticle } from '../../src/modules/ai/ai.service'
 import { researchTopicLocal } from '../../src/modules/ai/research.local'
 import { researchTopicWeb } from '../../src/modules/ai/research.web'
 import { saveClaimRecords } from '../../src/modules/ai/evidence.service'
+import { crossCheckArticle } from '../../src/modules/ai/crosscheck'
 
 const NIST = 'https://www.nist.gov/news-events/news/2024/08/fips'
 const NCSC = 'https://www.ncsc.gov.uk/guidance/pqc-migration-timelines'
@@ -119,6 +124,8 @@ function scriptModel(s: Script = {}) {
     }
     if (system.includes('SEO specialist'))
       return reply(JSON.stringify({ metaTitle: 'Post-Quantum Crypto Explained', metaDescription: 'What changed and what to do next.', keywords: ['pqc'], excerpt: 'What changed.' }))
+    // The automatic revision: return the article unchanged (what was flagged is the mock's job).
+    if (prompt.startsWith('An editor checked the article')) return reply(prompt.split('ARTICLE:\n')[1] ?? '')
     const h2 = prompt.match(/^## (.+)$/m)?.[1]
     if (h2) return reply((s.section ?? okSection)(h2))
     return reply(s.intro ?? `Post-quantum cryptography is now standardised ([NIST](${NIST})). ${filler('the introduction')}`)
@@ -190,6 +197,93 @@ describe('publishing workflow', () => {
     } finally {
       Object.assign(e, { DEFAULT_AI_PROVIDER: saved.d, WRITER_PROVIDER: saved.w })
     }
+  })
+
+  it('the local writer writes one part at a time (the local model serves one request at a time)', async () => {
+    const e = env as { DEFAULT_AI_PROVIDER: string; WRITER_PROVIDER: string }
+    const saved = { d: e.DEFAULT_AI_PROVIDER, w: e.WRITER_PROVIDER }
+    Object.assign(e, { DEFAULT_AI_PROVIDER: 'local', WRITER_PROVIDER: 'local' })
+    ;(researchTopicWeb as jest.Mock).mockResolvedValue(researched)
+    try {
+      scriptModel()
+      const scripted = (generate as jest.Mock).getMockImplementation()!
+      let open = 0
+      let maxOpen = 0
+      ;(generate as jest.Mock).mockImplementation(async (req) => {
+        maxOpen = Math.max(maxOpen, ++open)
+        await new Promise((r) => setTimeout(r, 1))
+        open--
+        return scripted(req)
+      })
+      await expect(run()).resolves.toMatchObject({ status: 'DRAFT' })
+      expect(maxOpen).toBe(1)
+    } finally {
+      Object.assign(e, { DEFAULT_AI_PROVIDER: saved.d, WRITER_PROVIDER: saved.w })
+    }
+  })
+
+  describe('local cross-check after Claude writes', () => {
+    const e = env as { DEFAULT_AI_PROVIDER: string; WRITER_PROVIDER: string }
+    let saved: { d: string; w: string }
+    const blocked = {
+      claims: [],
+      blocking: ['cross-check: 1 claim(s) contradicted by another source'],
+      problems: ['- "NIST finalised FIPS 203 in 2024" — another source states otherwise: https://example.org/x'],
+      rows: [{ stage: 'crosscheck', text: 'x', status: 'CONTRADICTED', confidence: 'LOW' }],
+      log: [],
+    }
+    const clean = { claims: [], blocking: [], problems: [], rows: [{ stage: 'crosscheck', text: 'x', status: 'VERIFIED', confidence: 'HIGH' }], log: [] }
+    const revisions = () =>
+      (generate as jest.Mock).mock.calls.filter((c) => String(c[0].messages[0].content).startsWith('An editor checked the article'))
+    beforeEach(() => {
+      saved = { d: e.DEFAULT_AI_PROVIDER, w: e.WRITER_PROVIDER }
+      Object.assign(e, { DEFAULT_AI_PROVIDER: 'local', WRITER_PROVIDER: 'anthropic' })
+      ;(researchTopicWeb as jest.Mock).mockResolvedValue(researched)
+    })
+    afterEach(() => {
+      Object.assign(e, { DEFAULT_AI_PROVIDER: saved.d, WRITER_PROVIDER: saved.w })
+      ;(crossCheckArticle as jest.Mock).mockResolvedValue(clean)
+    })
+
+    it('a contradicted claim is sent back to Claude, and the fixed article passes', async () => {
+      ;(crossCheckArticle as jest.Mock).mockResolvedValueOnce(blocked).mockResolvedValue(clean)
+      scriptModel()
+      await expect(run()).resolves.toMatchObject({ reviewStatus: 'PASS' })
+      expect(revisions()).toHaveLength(1)
+      expect(revisions()[0]![0].provider).toBe('anthropic')
+      expect(revisions()[0]![0].messages[0].content).toContain('another source states otherwise')
+      expect(saveClaimRecords).toHaveBeenCalledWith('post1', 'crosscheck', clean.rows)
+    })
+
+    it('stops after two revision rounds (one on the local writer); never passes while blocked', async () => {
+      ;(crossCheckArticle as jest.Mock).mockResolvedValue(blocked)
+      scriptModel()
+      await expect(run()).resolves.toMatchObject({ status: 'DRAFT', reviewStatus: 'NEEDS_REVISION' })
+      expect(revisions()).toHaveLength(2)
+      expect(created().reviews.create.reasons.join()).toMatch(/contradicted by another source/)
+
+      jest.clearAllMocks()
+      ;(researchTopicWeb as jest.Mock).mockResolvedValue(researched)
+      ;(crossCheckArticle as jest.Mock).mockResolvedValue(blocked)
+      e.WRITER_PROVIDER = 'local'
+      scriptModel()
+      await run()
+      expect(revisions()).toHaveLength(1)
+    })
+
+    it('daily auto-publish: a PASS is scheduled for its slot without an editor; a held one stays a draft', async () => {
+      const slot = new Date(Date.now() + 3 * 3600e3)
+      const daily = () =>
+        generateArticle({ topic: 'post-quantum cryptography', categoryId: 'cat1', authorId: 'u1', requireEditor: false, scheduledFor: slot })
+      scriptModel()
+      await expect(daily()).resolves.toMatchObject({ status: 'SCHEDULED', reviewStatus: 'PASS' })
+      expect(created().scheduledFor).toEqual(slot)
+      expect(created().publishedAt).toBeNull()
+
+      ;(crossCheckArticle as jest.Mock).mockResolvedValue(blocked)
+      await expect(daily()).resolves.toMatchObject({ status: 'DRAFT', reviewStatus: 'NEEDS_REVISION' })
+      expect(created().scheduledFor).toBeNull()
+    })
   })
 
   it('re-asks once when the outline JSON is malformed, then writes the article', async () => {

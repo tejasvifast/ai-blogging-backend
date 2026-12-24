@@ -96,6 +96,15 @@ export function retagMarkdown(markdown: string, tags: AffiliateTags = affiliateT
 const BUY_TOKEN = /\[\[\s*buy\s*:\s*([^\]\n]{2,120}?)\s*\]\]/gi
 
 /**
+ * Small local models sometimes wrap an inline citation in square brackets instead of
+ * parentheses — "[[CISA](https://…)]" or "[[CISA](https://…))". Rewrite it to the
+ * intended "([CISA](https://…))".
+ */
+export function normalizeCitations(markdown: string): string {
+  return markdown.replace(/\[\[([^[\]\n]+)\]\((https?:\/\/[^\s)]+)\)[\])]/g, '([$1]($2))')
+}
+
+/**
  * Replace [[buy:Name]] tokens with store search links (first mention of each
  * product only; later mentions become plain text). A token in a heading stays
  * plain in the heading and gets a "Check price" line under it, so headings and
@@ -125,8 +134,12 @@ export function expandBuyLinks(
       ? [replaced, '', ...pending.map((n) => `**Check price:** ${storeLinks(n, market, tags)}`)].join('\n')
       : replaced
   })
-  // Anything still wrapped in [[...]] is a malformed token: keep only its text.
-  return out.join('\n').replace(/\[\[\s*(?:buy\s*:)?\s*([^\]\n]*?)\s*\]\]/gi, '$1')
+  // Anything still wrapped in [[...]] is a malformed token: keep only its text. Then drop
+  // the brackets of unclosed or half-closed ones ("[[buy:Name]", "[[Name").
+  return out
+    .join('\n')
+    .replace(/\[\[\s*(?:buy\s*:)?\s*([^\]\n]*?)\s*\]\]/gi, '$1')
+    .replace(/\[\[\s*(?:buy\s*:)?\s*([^\]\n]*?)\s*\]?(?=[\s.,;:!?)]|$)/gim, '$1')
 }
 
 const STORE_HOST = /(^|\.)(amazon\.(com|co\.uk|in)|flipkart\.com)$/i

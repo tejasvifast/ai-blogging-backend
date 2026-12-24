@@ -67,8 +67,14 @@ const envSchema = z
       .enum(['true', 'false'])
       .default('false')
       .transform((v) => v === 'true'),
-    // Articles written per night (each must still pass research + review; drafts only).
+    // Articles per day (each must pass research + review; drafts unless DAILY_AUTO_PUBLISH).
     DAILY_ARTICLES: z.coerce.number().int().min(1).max(5).default(2),
+    // Daily articles that pass every check (review + cross-check) go live at the next publishing
+    // slot without an editor. Off: they wait as drafts (REQUIRE_EDITOR_APPROVAL).
+    DAILY_AUTO_PUBLISH: z
+      .enum(['true', 'false'])
+      .default('false')
+      .transform((v) => v === 'true'),
     LOCAL_AI_TIMEOUT_MS: z.coerce.number().int().min(60_000).default(30 * 60_000),
     // Local research searches the web (ai/research.web.ts) instead of reading only feed pages.
     WEB_RESEARCH: z

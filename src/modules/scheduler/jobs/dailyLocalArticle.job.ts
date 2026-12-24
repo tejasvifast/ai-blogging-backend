@@ -10,20 +10,41 @@ import { newsCoverage } from '../../ai/websearch'
 import { host } from '../../ai/webpage'
 
 /**
- * Daily articles (DAILY_ARTICLES, 3–5): find the best-covered tech stories in free official
- * feeds, research each from those pages on the local model, write it (WRITER_PROVIDER), review
- * it, and save it as a DRAFT for the editor. One summary email per run. Jobs aren't retried;
- * a re-run the same day only fills what's missing.
+ * Daily articles (DAILY_ARTICLES): find the best-covered tech stories in free official feeds,
+ * research each on the local model, write it (WRITER_PROVIDER), review and cross-check it on the
+ * local model. With DAILY_AUTO_PUBLISH an article that passes is scheduled for the next
+ * publishing slot; anything else stays a DRAFT. Only passing articles count toward the target,
+ * so the run keeps trying topics; a re-run the same day (the morning catch-up) only fills what's
+ * missing. One summary email per run.
  */
 const NOTIFY_TO = 'tejasvi.fast@gmail.com'
 /** Extra topics tried when research fails (research is free; only writing may cost). */
-const MAX_EXTRA_TOPICS = 4
+const MAX_EXTRA_TOPICS = 8
 /** Stop starting new articles after this long, so CPU work stays in the night window. */
-const MAX_RUN_HOURS = 4
+const MAX_RUN_HOURS = 6
 /** Candidates checked for news coverage (one free Google News query each). */
 const COVERAGE_CHECKS = 12
 
-const istDay = (d = new Date()) => new Date(d.getTime() + 5.5 * 3600e3).toISOString().slice(0, 10)
+/** Publishing times (IST hours) for articles that pass. */
+const SLOTS_IST = [9, 13, 18]
+const IST_MS = 5.5 * 3600e3
+
+const istDay = (d = new Date()) => new Date(d.getTime() + IST_MS).toISOString().slice(0, 10)
+
+/**
+ * When the next passing article goes live: the first free 09:00 / 13:00 / 18:00 IST slot still
+ * ahead today; once those are taken or past, two hours after the latest one taken (or now).
+ */
+export function nextPublishSlot(now: Date, taken: Date[]): Date {
+  const midnightIst = Date.parse(`${istDay(now)}T00:00:00Z`) - IST_MS
+  const soon = now.getTime() + 10 * 60e3
+  const near = (t: number) => taken.some((d) => Math.abs(d.getTime() - t) < 90 * 60e3)
+  for (const h of SLOTS_IST) {
+    const t = midnightIst + h * 3600e3
+    if (t > soon && !near(t)) return new Date(t)
+  }
+  return new Date(Math.max(soon, ...taken.map((d) => d.getTime() + 2 * 3600e3)))
+}
 
 async function notify(subject: string, lines: string[]): Promise<void> {
   await sendEmail({
@@ -34,7 +55,23 @@ async function notify(subject: string, lines: string[]): Promise<void> {
   })
 }
 
+/** One run at a time: the night run may still be going when the morning catch-up fires. */
+let running = false
+
 export async function runDailyLocalArticle(): Promise<{ status: string; written: string[] }> {
+  if (running) {
+    logger.info('daily articles already running — skipping this run')
+    return { status: 'skipped', written: [] }
+  }
+  running = true
+  try {
+    return await writeDailyArticles()
+  } finally {
+    running = false
+  }
+}
+
+async function writeDailyArticles(): Promise<{ status: string; written: string[] }> {
   const day = istDay()
   const target = env.DAILY_ARTICLES
   const doneToday = await prisma.researchTopic.count({ where: { day, status: 'WRITTEN' } })
@@ -51,7 +88,7 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
       select: { id: true },
     }),
     prisma.category.findMany({ select: { id: true, slug: true } }),
-    prisma.researchTopic.findMany({ where: { day, status: { in: ['WRITTEN', 'FAILED'] } }, select: { title: true } }),
+    prisma.researchTopic.findMany({ where: { day, status: { in: ['WRITTEN', 'HELD', 'FAILED'] } }, select: { title: true } }),
   ])
   if (!author) throw new Error('No admin author found for daily articles')
 
@@ -100,6 +137,7 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
   // Research is free, so failed topics are skipped for the next one; the paid writer only runs
   // after research passes. Each article is written, reviewed and saved before the next starts.
   const written: string[] = []
+  const held: string[] = []
   const failures: string[] = []
   const writtenTitles: string[] = []
   const deadline = Date.now() + MAX_RUN_HOURS * 3600e3
@@ -109,6 +147,17 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
     if (writtenTitles.some((t) => isNearDuplicate(t, candidate.title, 0.4))) continue
     const row = await rowFor(candidate)
     const category = categories.find((c) => c.slug === candidate.category) ?? categories.find((c) => c.slug === 'technology')!
+    const slot = env.DAILY_AUTO_PUBLISH
+      ? nextPublishSlot(
+          new Date(),
+          (
+            await prisma.post.findMany({
+              where: { status: 'SCHEDULED', scheduledFor: { gte: new Date() } },
+              select: { scheduledFor: true },
+            })
+          ).map((p) => p.scheduledFor!),
+        )
+      : null
     try {
       const result = await generateArticle({
         topic: candidate.title,
@@ -117,6 +166,9 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
         // Writing provider (WRITER_PROVIDER); research and checks stay on the local model.
         provider: env.WRITER_PROVIDER || 'local',
         autoPublish: false,
+        // Passing articles go live at their slot without an editor (DAILY_AUTO_PUBLISH).
+        requireEditor: !env.DAILY_AUTO_PUBLISH,
+        ...(slot ? { scheduledFor: slot } : {}),
         seedSources: [
           ...candidate.items.map((i) => ({ title: i.title, url: i.url, kind: i.feed.official ? ('official' as const) : ('news' as const) })),
           // Web research follows a page's links itself; the feed-only research needs them up front.
@@ -124,9 +176,18 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
         ],
         officialHosts: candidate.items.filter((i) => i.feed.official).map((i) => host(i.url)),
       })
-      await prisma.researchTopic.update({ where: { id: row.id }, data: { status: 'WRITTEN', postId: result.postId } })
-      written.push(`"${candidate.title}" — https://techsahi.com/admin/posts/${result.postId}/edit`)
-      writtenTitles.push(candidate.title)
+      const passed = result.reviewStatus === 'PASS'
+      await prisma.researchTopic.update({
+        where: { id: row.id },
+        data: { status: passed ? 'WRITTEN' : 'HELD', postId: result.postId, ...(passed ? {} : { note: `review: ${result.reviewStatus}` }) },
+      })
+      const link = `"${candidate.title}" — https://techsahi.com/admin/posts/${result.postId}/edit`
+      if (passed) {
+        written.push(result.status === 'SCHEDULED' && slot ? `${link} (goes live ${slot.toISOString()})` : link)
+        writtenTitles.push(candidate.title)
+      } else {
+        held.push(`${link} (${result.reviewStatus})`)
+      }
     } catch (err) {
       const reason = err instanceof Error ? err.message : String(err)
       await prisma.researchTopic.update({ where: { id: row.id }, data: { status: 'FAILED', note: reason.slice(0, 2000) } })
@@ -137,10 +198,16 @@ export async function runDailyLocalArticle(): Promise<{ status: string; written:
     }
   }
 
+  const total = written.length + doneToday
   await notify(
-    written.length ? `${written.length} draft(s) ready for review` : 'no article written today',
+    written.length
+      ? `${written.length} article(s) passed${env.DAILY_AUTO_PUBLISH ? ' and scheduled' : ''}${total < target ? ` (${total}/${target} today)` : ''}`
+      : 'no article passed today',
     [
-      ...(written.length ? ['Drafts waiting for your review and approval:', ...written] : []),
+      ...(written.length
+        ? [env.DAILY_AUTO_PUBLISH ? 'Passed every check and scheduled to go live:' : 'Passed — waiting for your approval:', ...written]
+        : []),
+      ...(held.length ? ['Held as drafts (did not pass the review or cross-check):', ...held] : []),
       ...(failures.length ? ['Not written:', ...failures] : []),
     ],
   )

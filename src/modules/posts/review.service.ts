@@ -1,5 +1,6 @@
 import { PostStatus, Prisma, type ReviewStatus, type Role } from '@prisma/client'
 import { prisma } from '../../config/database'
+import { env } from '../../config/env'
 import { logger } from '../../config/logger'
 import { ConflictError, ForbiddenError, NotFoundError } from '../../utils/errors'
 import {
@@ -9,6 +10,7 @@ import {
   scoreEditorial,
   sheetFromRecord,
 } from '../ai/review'
+import { crossCheckArticle, withCrossCheck } from '../ai/crosscheck'
 import { saveClaimRecords, storedPageTexts } from '../ai/evidence.service'
 import { postPaths, triggerRevalidation } from '../revalidation/revalidation.service'
 
@@ -65,7 +67,7 @@ export async function rerunReview(postId: string, actor: Actor, decidedBy: 'gate
       take: 300,
     }),
   ])
-  const result = await reviewArticle({
+  const reviewed = await reviewArticle({
     topic: post.title,
     content: post.content,
     sheet,
@@ -74,6 +76,12 @@ export async function rerunReview(postId: string, actor: Actor, decidedBy: 'gate
     existingPosts,
     allowWithoutResearch: true,
   })
+  // Same post-write web cross-check as generation, for posts with stored research.
+  const cross =
+    sheet && env.DEFAULT_AI_PROVIDER === 'local' && env.WEB_RESEARCH
+      ? await crossCheckArticle({ topic: post.title, content: post.content, sources: sheet.sources })
+      : null
+  const result = withCrossCheck(reviewed, cross)
   const review = await prisma.articleReview.create({
     data: {
       postId,
@@ -98,6 +106,7 @@ export async function rerunReview(postId: string, actor: Actor, decidedBy: 'gate
   })
   await setReviewStatus(postId, result.status)
   await saveClaimRecords(postId, 'article', result.records)
+  if (cross) await saveClaimRecords(postId, 'crosscheck', cross.rows)
   logger.info('article re-reviewed', { postId, status: result.status, reasons: result.reasons })
   return review
 }

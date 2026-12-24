@@ -3,6 +3,7 @@ import {
   detectMarket,
   expandBuyLinks,
   keepKnownInternalLinks,
+  normalizeCitations,
   retagMarkdown,
   verifyLinks,
   type AffiliateTags,
@@ -48,6 +49,14 @@ describe('expandBuyLinks', () => {
     expect(expandBuyLinks('A [[buy:]] and [[Galaxy S26]] here', 'US_UK', noTags)).toBe(
       'A  and Galaxy S26 here',
     )
+  })
+
+  it('drops the brackets of unclosed tokens', () => {
+    expect(expandBuyLinks('Uses [[buy:Gemini] and [[OnStar.\n[[buy:Pixel 10', 'US_UK', noTags)).toBe(
+      'Uses Gemini and OnStar.\nPixel 10',
+    )
+    // A [[ inside a markdown link label stays untouched elsewhere: none left at all.
+    expect(expandBuyLinks('See [[buy:Kindle] now', 'US_UK', noTags)).not.toContain('[[')
   })
 })
 
@@ -140,5 +149,16 @@ describe('India-first product links', () => {
     expect(expandBuyLinks('Try [[buy:Galaxy S26]].', 'IN_FIRST', noTags)).toBe(
       'Try Galaxy S26 ([Amazon.in](https://www.amazon.in/s?k=Galaxy%20S26) · [Flipkart](https://www.flipkart.com/search?q=Galaxy%20S26) · [Amazon US](https://www.amazon.com/s?k=Galaxy%20S26)).',
     )
+  })
+})
+
+describe('normalizeCitations', () => {
+  it('rewrites square-bracketed citations to parenthesised links', () => {
+    const url = 'https://www.cisa.gov/news-events/alerts/x'
+    expect(normalizeCitations(`exploited [[cisa.gov](${url})]. Agencies [[cisa.gov](${url})).`)).toBe(
+      `exploited ([cisa.gov](${url})). Agencies ([cisa.gov](${url})).`,
+    )
+    // Already-correct citations and plain links are left alone.
+    expect(normalizeCitations(`ok ([cisa.gov](${url})) and [CISA](${url})`)).toBe(`ok ([cisa.gov](${url})) and [CISA](${url})`)
   })
 })

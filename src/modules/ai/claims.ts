@@ -17,7 +17,7 @@ export type ClaimStatus = 'VERIFIED' | 'PARTIAL' | 'UNSUPPORTED' | 'CONTRADICTED
 export type ClaimConfidence = 'HIGH' | 'MEDIUM' | 'LOW'
 
 export interface ClaimRow {
-  stage: 'research' | 'article'
+  stage: 'research' | 'article' | 'crosscheck'
   text: string
   kind?: string
   url?: string
@@ -46,10 +46,12 @@ const dateOf = (s: ResearchSource | undefined) => s?.modifiedAt ?? s?.publishedA
 /** Text around the first figure of a claim on its page (the evidence a reader can check). */
 export function passageFor(claim: Pick<VerifiedClaim, 'figures'>, pageText: string | undefined): string | undefined {
   if (!pageText) return undefined
-  const fig = claim.figures.find((f) => pageText.includes(f))
-  if (!fig) return undefined
-  const at = Math.max(0, pageText.indexOf(fig) - 200)
-  return pageText.slice(at, at + 400).trim()
+  for (const fig of claim.figures) {
+    // Figures are normalised ("1484"); pages print them with separators ("1,484", "2,99,900").
+    const at = pageText.search(new RegExp(`(?<![\\d,.])${[...fig].map((c) => (c === '.' ? '\\.' : c)).join(',?')}(?![\\d])`))
+    if (at >= 0) return pageText.slice(Math.max(0, at - 200), Math.max(0, at - 200) + 400).trim()
+  }
+  return undefined
 }
 
 const sameClaim = (a: string, b: string) => a.includes(b.slice(0, 40)) || b.includes(a.slice(0, 40))

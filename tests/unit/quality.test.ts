@@ -144,7 +144,7 @@ describe('normaliseFactSheet', () => {
     )
     expect(sheet?.facts).toHaveLength(3)
     expect(sheet?.sources.map((s) => s.title)).toEqual(['NIST FIPS 203', 'CISA'])
-    expect(formatFactSheet(sheet!)).toContain('source: https://www.cisa.gov/quantum')
+    expect(formatFactSheet(sheet!)).toContain('cite as ([cisa.gov](https://www.cisa.gov/quantum))')
   })
 
   it('rejects sheets with too few verifiable facts or bad input', () => {

@@ -94,7 +94,7 @@ Rules:
 - Call finish when at least 5 good sources including a primary one have been opened, or nothing useful is left.
 Reply only with tool calls; several in one reply is fine.`
 
-const STOPWORDS = new Set('about after also and another are been being but can could first for from get gets had has have how into its just more most new next not now one our out over said says than that the their them then there these they this those through two using was were what when where which while who why will with your'.split(' '))
+export const STOPWORDS = new Set('about after also and another are been being but can could first for from get gets had has have how into its just more most new next not now one our out over said says than that the their them then there these they this those through two using was were what when where which while who why will with your'.split(' '))
 
 /** A feed title without labels like "[Infographic]" or "[Editorial]" (they pollute searches). */
 export const cleanTopic = (topic: string) => topic.replace(/^\s*(\[[^\]]{1,40}\]\s*)+/, '').trim()

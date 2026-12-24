@@ -117,10 +117,10 @@ facts/sources/testing/experience, cite sources inline + a Sources section, and p
 6. **Saving:** the post is saved with `reviewStatus` and an `ArticleReview` row (reasons, claims,
    research).
 
-**Production setup (Dec 17, web research Dec 23):**
+**Production setup (Dec 17, web research Dec 23, cross-check + auto-publish Dec 24):**
 - Research, the fact check and the checklist run on the free local model (Ollama Qwen3.5 on the VM,
-  `providers/local.provider.ts`). `WRITER_PROVIDER` picks who writes (`local` = free 9B, `anthropic` =
-  Haiku). See `DEPLOYMENT.md` → Local AI.
+  `providers/local.provider.ts`). `WRITER_PROVIDER` picks who writes (`anthropic` = Haiku, used in
+  production; `local` = free 9B, which writes sections one at a time). See `DEPLOYMENT.md` → Local AI.
 - **Web research** (`WEB_RESEARCH=true`, `ai/research.web.ts`): a controlled tool-calling loop. The 4B
   plans searches and picks pages *by number*; the code enforces the rules: only opened pages are cited,
   a fact needs its quote on the page, searches/reads are capped, and primary sources are read first.
@@ -136,9 +136,17 @@ facts/sources/testing/experience, cite sources inline + a Sources section, and p
   VERIFIED/PARTIAL/UNSUPPORTED/CONTRADICTED/OUTDATED, confidence, source date) per post (`ai/claims.ts`,
   `ai/evidence.service.ts`).
 - **Review extras:** copied wording vs sources, repeats of existing posts, repeated/run-on sentences,
-  outdated claims. With `AUTO_REVIEW`, one automatic revision of the flagged claims runs, kept only if it
-  reviews at least as well.
-- The daily job is `daily-local-article`, 01:30 IST; it ranks stories by Google News publisher coverage.
+  outdated claims. With `AUTO_REVIEW`, the flagged claims are revised automatically (2 rounds with a
+  hosted writer, 1 with the local one); a round is kept only if it reviews at least as well.
+- **Cross-check** (`ai/crosscheck.ts`, after writing, free): every sourced claim with a figure is searched
+  again and checked on a site other than the one it cites (numbers first, the 4B judges unclear
+  passages). CORROBORATED / SINGLE_SOURCE (own primary page only) / CONTRADICTED / NOT_FOUND, saved as
+  ClaimRecords stage `crosscheck`. A contradiction, or most claims unconfirmed, blocks PASS. Also runs in
+  `rerunReview` for posts with stored research.
+- The daily job is `daily-local-article`, 01:30 IST plus an 08:30 IST catch-up; it ranks stories by
+  Google News publisher coverage and keeps trying topics until `DAILY_ARTICLES` pass (held drafts don't
+  count). With `DAILY_AUTO_PUBLISH=true` a passing article is SCHEDULED for 09:00/13:00/18:00 IST (then
+  2 h apart) and `publish-scheduled` puts it live; everything else stays a DRAFT.
 - The local provider never falls back to a paid API, and scheduled jobs use `WRITER_PROVIDER`.
 
 **Approval and publishing:**

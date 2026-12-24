@@ -306,7 +306,7 @@ export function formatFactSheet(sheet: FactSheet): string {
     )
   }
   lines.push(
-    'RESEARCH FACT SHEET (from web research today). For any specific number, date, price, spec, version, product name, event or quote, use ONLY facts listed here and link the source inline right after the claim as a Markdown link, e.g. "… was finalised in August 2024 ([NIST](https://...))". Facts marked [confirmed] were checked against the source page; prefer them. If the sheet doesn\'t support a specific claim, leave it out or speak generally.',
+    'RESEARCH FACT SHEET (from web research today). For any specific number, date, price, spec, version, product name, event or quote, use ONLY facts listed here and copy that fact\'s "cite as" link, parentheses included, right after the claim. Facts marked [confirmed] were checked against the source page; prefer them. If the sheet doesn\'t support a specific claim, leave it out or speak generally.',
     '',
     'Facts:',
     ...sheet.facts.map((f) => {
@@ -317,7 +317,7 @@ export function formatFactSheet(sheet: FactSheet): string {
               : ''
           }`
         : ''
-      return `- ${f.evidenceVerified ? '[confirmed] ' : ''}${f.claim}${bench} — source: ${f.source}${f.date ? ` (${f.date})` : ''}`
+      return `- ${f.evidenceVerified ? '[confirmed] ' : ''}${f.claim}${bench} — cite as ([${host(f.source)}](${f.source}))${f.date ? ` (${f.date})` : ''}`
     }),
   )
   if (sheet.misconceptions.length) {

@@ -167,9 +167,10 @@ async function main(): Promise<void> {
   postGenWorker.on('error', (err) => logger.error('worker error', { error: err.message }))
   workers.push(postGenWorker)
 
+  // Two at a time, so a long daily-article run never holds up publish-scheduled (every 5 min).
   const schedulerWorker = new Worker(SCHEDULER_QUEUE, processScheduler, {
     connection: createBullConnection(),
-    concurrency: 1,
+    concurrency: 2,
   })
   schedulerWorker.on('completed', (job, result) => {
     logger.info('scheduler job completed', { name: job.name, result })

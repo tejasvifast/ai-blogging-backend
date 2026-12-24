@@ -78,7 +78,7 @@ export function normaliseFigure(token: string): string | null {
 }
 
 /** Numbers that appear in a page's text, normalised the same way as claim figures. */
-function pageNumbers(text: string): Set<string> {
+export function pageNumbers(text: string): Set<string> {
   const out = new Set<string>()
   for (const m of text.matchAll(/\d+\.\d+\.\d+|\d[\d,]*(?:\.\d+)?/g)) {
     const raw = m[0]

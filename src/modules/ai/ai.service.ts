@@ -10,6 +10,7 @@ import {
   detectMarket,
   expandBuyLinks,
   keepKnownInternalLinks,
+  normalizeCitations,
   verifyLinks,
 } from './links'
 import { toSlug, readingTimeMinutes, deriveExcerpt, isNearDuplicate } from '../../utils/text'
@@ -29,6 +30,7 @@ import { researchTopicLocal } from './research.local'
 import { researchTopicWeb } from './research.web'
 import { researchClaimRows } from './claims'
 import { saveClaimRecords, saveSources } from './evidence.service'
+import { crossCheckArticle, withCrossCheck } from './crosscheck'
 import { revisePrompt } from './prompts/revise.prompt'
 import { triggerRevalidation, postPaths } from '../revalidation/revalidation.service'
 
@@ -58,12 +60,14 @@ export interface GenerateArticleInput {
   seedSources?: ResearchSource[]
   /** Hosts of the company/project the topic is about (web research marks them "official"). */
   officialHosts?: string[]
+  /** Whether a PASS still waits for an editor (defaults to REQUIRE_EDITOR_APPROVAL). */
+  requireEditor?: boolean
 }
 
 const RANK = { FAIL: 0, NEEDS_REVISION: 1, PASS: 2 } as const
 
 /** What the automatic revision must fix: flagged claims, with why. Empty = nothing it can fix. */
-export function revisionProblems(review: ArticleReviewResult, unsupported: string[] = []): string[] {
+export function revisionProblems(review: ArticleReviewResult, unsupported: string[] = [], extra: string[] = []): string[] {
   const lines = [
     ...review.claims
       .filter((c) => c.verdict === 'not_found' || c.verdict === 'unsourced')
@@ -74,6 +78,7 @@ export function revisionProblems(review: ArticleReviewResult, unsupported: strin
     ...review.unattributedBenchmarks.map((b) => `- "${b}" — performance figure without who measured it`),
     ...review.records.filter((r) => r.status === 'OUTDATED').map((r) => `- "${r.text}" — ${r.note ?? 'source may be out of date'}`),
     ...unsupported.map((u) => `- "${u}" — not supported by the research`),
+    ...extra,
   ]
   return [...new Set(lines)].slice(0, 15)
 }
@@ -189,6 +194,8 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
   postId: string
   slug: string
   status: PostStatus
+  /** The editorial review's decision (PASS / NEEDS_REVISION / FAIL). */
+  reviewStatus: keyof typeof RANK
 }> {
   const startedAt = Date.now()
   const usage = new UsageTracker()
@@ -290,8 +297,10 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
       take: 40,
     })
 
-    // ── Step 2: Intro + sections (parallel) ──────────────────
-    const [introRes, ...sectionResults] = await Promise.all([
+    // ── Step 2: Intro + sections ─────────────────────────────
+    // Parallel on hosted models; one at a time on the local model, which serves one request at
+    // a time — queued requests would use up their timeout while waiting their turn.
+    const writeIntro = () =>
       generate({
         provider: writer,
         model: contentModel,
@@ -299,8 +308,9 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         messages: introPrompt(input.topic, outline.h1),
         maxTokens: 250,
         temperature: 0.9,
-      }),
-      ...outline.sections.map((section) =>
+      })
+    const writeSections = outline.sections.map(
+      (section) => () =>
         generate({
           provider: writer,
           model: contentModel,
@@ -316,8 +326,16 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
           maxTokens: 700,
           temperature: 0.85,
         }),
-      ),
-    ])
+    )
+    let introRes: GenerateResult
+    let sectionResults: GenerateResult[]
+    if (writer === 'local') {
+      introRes = await writeIntro()
+      sectionResults = []
+      for (const writeSection of writeSections) sectionResults.push(await writeSection())
+    } else {
+      ;[introRes, sectionResults] = await Promise.all([writeIntro(), Promise.all(writeSections.map((w) => w()))])
+    }
     usage.record(introRes)
     sectionResults.forEach((r) => usage.record(r))
 
@@ -346,7 +364,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     const linked = await verifyLinks(
       appendSourcesSection(
         keepKnownInternalLinks(
-          expandBuyLinks(body, detectMarket(input.topic, input.angle, outline.h1)),
+          expandBuyLinks(normalizeCitations(body), detectMarket(input.topic, input.angle, outline.h1)),
           related.map((r) => r.slug),
         ),
         sheet.sources,
@@ -372,6 +390,8 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
       orderBy: { createdAt: 'desc' },
       take: 300,
     })
+    // After writing, the local model looks every sourced claim up again on the web (free).
+    const crossCheck = env.AUTO_REVIEW && env.DEFAULT_AI_PROVIDER === 'local' && env.WEB_RESEARCH
     const runReview = async (md: string) => {
       const sc = env.AUTO_REVIEW ? await scoreEditorial(input.topic, md, factSheet, (r) => usage.record(r), checker) : null
       const rv = await reviewArticle({
@@ -385,16 +405,20 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         existingPosts,
         onUsage: (r) => usage.record(r),
       })
-      return { scores: sc, review: rv }
+      const cc = crossCheck ? await crossCheckArticle({ topic: input.topic, content: md, sources: sheet.sources }) : null
+      return { scores: sc, review: withCrossCheck(rv, cc), cross: cc }
     }
-    let { scores, review } = await runReview(content)
+    let { scores, review, cross } = await runReview(content)
 
-    // ── One automatic revision of the flagged claims, then review again ──
-    // Kept only if the revised article reviews at least as well; it's never published either
-    // way without passing (and, with REQUIRE_EDITOR_APPROVAL, an editor).
-    let revisionNote: string | null = null
-    const problems = env.AUTO_REVIEW && review.status === 'NEEDS_REVISION' ? revisionProblems(review, scores?.unsupportedClaims) : []
-    if (problems.length) {
+    // ── Automatic revision of the flagged claims, then review again ──
+    // Up to two rounds with a hosted writer (one on the slow local model). A round is kept only
+    // if the revised article reviews at least as well; nothing is published without passing.
+    const notes: string[] = []
+    const rounds = writer === 'local' ? 1 : 2
+    for (let round = 1; round <= rounds && env.AUTO_REVIEW && review.status === 'NEEDS_REVISION'; round++) {
+      const problems = revisionProblems(review, scores?.unsupportedClaims, cross?.problems)
+      if (!problems.length) break
+      let kept = false
       try {
         const cut = content.search(/^##\s+(?:Sources|References)\b/im)
         const head = (cut >= 0 ? content.slice(0, cut) : content).replace(disclosure ?? '\u0000', '').trimEnd()
@@ -409,31 +433,34 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
             temperature: 0.3,
           }),
         )
-        const revisedHead = res.text.replace(/^```(?:markdown|md)?\s*|\s*```$/g, '').trim()
+        const revisedHead = normalizeCitations(res.text.replace(/^```(?:markdown|md)?\s*|\s*```$/g, '').trim())
         if (acceptableRevision(head, revisedHead, allH2s, sheet.sources.map((s) => s.url))) {
           const withSources = appendSourcesSection(revisedHead, sheet.sources)
           const d2 = affiliateDisclosure(withSources)
           const revised = sanitizeHtml(d2 ? `${withSources}\n\n${d2}` : withSources)
           const second = await runReview(revised)
-          const better =
+          kept =
             RANK[second.review.status] > RANK[review.status] ||
             (RANK[second.review.status] === RANK[review.status] && second.review.reasons.length <= review.reasons.length)
-          revisionNote = better
-            ? `Automatically revised once (${problems.length} flagged claim(s)). Before revision: ${review.reasons.join('; ')}`
-            : `Automatic revision tried and discarded (it reviewed worse: ${second.review.reasons.join('; ')})`
-          if (better) {
+          notes.push(
+            kept
+              ? `Automatically revised (round ${round}, ${problems.length} flagged claim(s)). Before: ${review.reasons.join('; ')}`
+              : `Revision round ${round} discarded (it reviewed worse: ${second.review.reasons.join('; ')})`,
+          )
+          if (kept) {
             content = revised
-            scores = second.scores
-            review = second.review
+            ;({ scores, review, cross } = second)
           }
         } else {
-          revisionNote = 'Automatic revision discarded (incomplete, shortened or added links)'
+          notes.push(`Revision round ${round} discarded (incomplete, shortened or added links)`)
         }
       } catch (err) {
-        revisionNote = `Automatic revision failed: ${String(err).slice(0, 200)}`
+        notes.push(`Revision round ${round} failed: ${String(err).slice(0, 200)}`)
       }
-      logger.info('automatic revision', { topic: input.topic, note: revisionNote, status: review.status })
+      logger.info('automatic revision', { topic: input.topic, round, note: notes.at(-1), status: review.status })
+      if (!kept) break
     }
+    const revisionNote = notes.length ? notes.join(' | ') : null
     const report = review.report
     if (review.status !== 'PASS') {
       logger.warn('article held as draft by editorial review', {
@@ -482,7 +509,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     // Never publish (now or on a schedule) unless the review passed; with editor approval
     // on, even a PASS waits as a DRAFT and keeps the campaign slot as its proposed time.
     const passed = review.status === 'PASS'
-    const awaitingEditor = env.REQUIRE_EDITOR_APPROVAL
+    const awaitingEditor = input.requireEditor ?? env.REQUIRE_EDITOR_APPROVAL
     const futureSlot =
       input.scheduledFor && input.scheduledFor.getTime() > Date.now() ? input.scheduledFor : null
     const scheduled = passed && !awaitingEditor && futureSlot !== null
@@ -560,6 +587,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     const sourceIds = await saveSources(sheet.sources, research.pageTexts)
     await saveClaimRecords(post.id, 'research', researchClaimRows(sheet, research.rejectedFacts), sourceIds)
     await saveClaimRecords(post.id, 'article', review.records, sourceIds)
+    if (cross) await saveClaimRecords(post.id, 'crosscheck', cross.rows)
 
     const durationMs = Date.now() - startedAt
     await prisma.generationLog.create({
@@ -633,7 +661,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
 
     // A freshly auto-published AI post should appear on the site immediately.
     if (publish) void triggerRevalidation(postPaths(post.slug))
-    return { postId: post.id, slug: post.slug, status: post.status }
+    return { postId: post.id, slug: post.slug, status: post.status, reviewStatus: review.status }
   } catch (err) {
     // Log the failure with whatever usage we accumulated before it broke.
     await prisma.generationLog
