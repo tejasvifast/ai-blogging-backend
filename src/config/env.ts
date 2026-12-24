@@ -76,6 +76,8 @@ const envSchema = z
       .default('false')
       .transform((v) => v === 'true'),
     LOCAL_AI_TIMEOUT_MS: z.coerce.number().int().min(60_000).default(30 * 60_000),
+    // Worker log files (comma-separated) shown in admin → Server activity, e.g. the pm2 out/error logs.
+    WORKER_LOG_FILES: z.string().optional().default(''),
     // Local research searches the web (ai/research.web.ts) instead of reading only feed pages.
     WEB_RESEARCH: z
       .enum(['true', 'false'])

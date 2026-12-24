@@ -62,6 +62,8 @@ export interface GenerateArticleInput {
   officialHosts?: string[]
   /** Whether a PASS still waits for an editor (defaults to REQUIRE_EDITOR_APPROVAL). */
   requireEditor?: boolean
+  /** Told each step as it starts (researching, writing, reviewing…), for progress displays. */
+  onStage?: (stage: string) => void
 }
 
 const RANK = { FAIL: 0, NEEDS_REVISION: 1, PASS: 2 } as const
@@ -199,6 +201,13 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
 }> {
   const startedAt = Date.now()
   const usage = new UsageTracker()
+  const stage = (name: string) => {
+    try {
+      input.onStage?.(name)
+    } catch {
+      /* progress reporting never breaks generation */
+    }
+  }
   const angleNote = input.angle
     ? `ARTICLE ANGLE (stay on this; it's what readers are searching for right now):\n${input.angle}`
     : undefined
@@ -228,6 +237,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     }
 
     // ── Step 0b: Research (search + read sources → brief + fact sheet) ──
+    stage('researching')
     // Local model: free research from the given source pages; otherwise the web-search step.
     const seedSources = [...(input.seedSources ?? []), ...(await campaignItemSources(input.campaignItemId))]
     const researchArgs = { topic: input.topic, ...(input.angle ? { angle: input.angle } : {}), seedSources }
@@ -260,6 +270,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     const system = buildSystemPrompt([angleNote, factSheet].filter(Boolean).join('\n\n'))
 
     // ── Step 1: Outline (cheap model) ────────────────────────
+    stage(`writing (${writer})`)
     const outlineMessages = outlinePrompt(input.topic, input.angle, {
       articleType: sheet.articleType,
       factSheet,
@@ -393,6 +404,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     // After writing, the local model looks every sourced claim up again on the web (free).
     const crossCheck = env.AUTO_REVIEW && env.DEFAULT_AI_PROVIDER === 'local' && env.WEB_RESEARCH
     const runReview = async (md: string) => {
+      stage('reviewing')
       const sc = env.AUTO_REVIEW ? await scoreEditorial(input.topic, md, factSheet, (r) => usage.record(r), checker) : null
       const rv = await reviewArticle({
         paidChecks: env.AUTO_REVIEW,
@@ -405,6 +417,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
         existingPosts,
         onUsage: (r) => usage.record(r),
       })
+      if (crossCheck) stage('cross-checking claims on the web')
       const cc = crossCheck ? await crossCheckArticle({ topic: input.topic, content: md, sources: sheet.sources }) : null
       return { scores: sc, review: withCrossCheck(rv, cc), cross: cc }
     }
@@ -418,6 +431,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     for (let round = 1; round <= rounds && env.AUTO_REVIEW && review.status === 'NEEDS_REVISION'; round++) {
       const problems = revisionProblems(review, scores?.unsupportedClaims, cross?.problems)
       if (!problems.length) break
+      stage(`revising (round ${round}, ${problems.length} flagged claim(s))`)
       let kept = false
       try {
         const cut = content.search(/^##\s+(?:Sources|References)\b/im)
@@ -505,6 +519,7 @@ export async function generateArticle(input: GenerateArticleInput): Promise<{
     )
 
     // ── Step 6: Persist ──────────────────────────────────────
+    stage('saving')
     const slug = await uniqueSlug(outline.h1)
     // Never publish (now or on a schedule) unless the review passed; with editor approval
     // on, even a PASS waits as a DRAFT and keeps the campaign slot as its proposed time.

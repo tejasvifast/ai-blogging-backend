@@ -30,6 +30,7 @@ const SLOTS_IST = [9, 13, 18]
 const IST_MS = 5.5 * 3600e3
 
 const istDay = (d = new Date()) => new Date(d.getTime() + IST_MS).toISOString().slice(0, 10)
+const istTime = (d = new Date()) => new Date(d.getTime() + IST_MS).toISOString().slice(11, 16)
 
 /**
  * When the next passing article goes live: the first free 09:00 / 13:00 / 18:00 IST slot still
@@ -169,6 +170,12 @@ async function writeDailyArticles(): Promise<{ status: string; written: string[]
         // Passing articles go live at their slot without an editor (DAILY_AUTO_PUBLISH).
         requireEditor: !env.DAILY_AUTO_PUBLISH,
         ...(slot ? { scheduledFor: slot } : {}),
+        // Current step on the topic's row (admin → Server activity).
+        onStage: (step) => {
+          void prisma.researchTopic
+            .update({ where: { id: row.id }, data: { note: `${step} (since ${istTime()} IST)` } })
+            .catch(() => undefined)
+        },
         seedSources: [
           ...candidate.items.map((i) => ({ title: i.title, url: i.url, kind: i.feed.official ? ('official' as const) : ('news' as const) })),
           // Web research follows a page's links itself; the feed-only research needs them up front.
@@ -179,7 +186,15 @@ async function writeDailyArticles(): Promise<{ status: string; written: string[]
       const passed = result.reviewStatus === 'PASS'
       await prisma.researchTopic.update({
         where: { id: row.id },
-        data: { status: passed ? 'WRITTEN' : 'HELD', postId: result.postId, ...(passed ? {} : { note: `review: ${result.reviewStatus}` }) },
+        data: {
+          status: passed ? 'WRITTEN' : 'HELD',
+          postId: result.postId,
+          note: passed
+            ? result.status === 'SCHEDULED' && slot
+              ? `passed — goes live ${istDay(slot)} ${istTime(slot)} IST`
+              : 'passed'
+            : `review: ${result.reviewStatus}`,
+        },
       })
       const link = `"${candidate.title}" — https://techsahi.com/admin/posts/${result.postId}/edit`
       if (passed) {

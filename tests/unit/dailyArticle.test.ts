@@ -86,6 +86,19 @@ describe('runDailyLocalArticle', () => {
     expect((sendEmail as jest.Mock).mock.calls[0][0].text).toMatch(/Held as drafts/)
   })
 
+  it('shows the current step on the topic row while it runs, then the outcome', async () => {
+    e.DAILY_ARTICLES = 1
+    ;(generateArticle as jest.Mock).mockImplementation(async (input: { onStage: (s: string) => void }) => {
+      input.onStage('cross-checking claims on the web')
+      await new Promise((r) => setTimeout(r, 1))
+      return { postId: 'p', slug: 's', status: 'SCHEDULED', reviewStatus: 'PASS' }
+    })
+    await runDailyLocalArticle()
+    const notes = (prisma.researchTopic.update as jest.Mock).mock.calls.map((c) => c[0].data.note)
+    expect(notes[0]).toMatch(/^cross-checking claims on the web \(since \d\d:\d\d IST\)$/)
+    expect(notes.at(-1)).toMatch(/^passed — goes live \d{4}-\d\d-\d\d \d\d:\d\d IST$/)
+  })
+
   it('without DAILY_AUTO_PUBLISH, articles wait for the editor and get no slot', async () => {
     e.DAILY_AUTO_PUBLISH = false
     ;(generateArticle as jest.Mock).mockResolvedValue({ postId: 'p', slug: 's', status: 'DRAFT', reviewStatus: 'PASS' })

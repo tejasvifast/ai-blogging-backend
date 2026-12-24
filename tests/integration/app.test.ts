@@ -18,6 +18,8 @@ jest.mock('../../src/config/database', () => ({
 const fakeQueue = {
   add: jest.fn(),
   getJob: jest.fn(),
+  getJobs: jest.fn().mockResolvedValue([]),
+  getJobCounts: jest.fn().mockResolvedValue({}),
   getJobSchedulers: jest.fn().mockResolvedValue([]),
   upsertJobScheduler: jest.fn(),
   removeJobScheduler: jest.fn(),
@@ -94,6 +96,11 @@ describe('validation & auth guards', () => {
 
   it('GET /admin/posts without token → 401', async () => {
     const res = await request(app).get('/admin/posts')
+    expect(res.status).toBe(401)
+  })
+
+  it('GET /admin/activity without token → 401 (server activity is admin-only)', async () => {
+    const res = await request(app).get('/admin/activity')
     expect(res.status).toBe(401)
   })
 })
