@@ -116,12 +116,18 @@ export function overlap(article: string, other: string): { share: number; longes
 /** Readability problems a reader would notice: repeated sentences, run-on sentences. */
 export function readabilityIssues(markdown: string): string[] {
   const body = withoutCode(markdown).split(/^##\s+(?:Sources|References)\b/im)[0] ?? ''
+  // Each list item is its own unit: drop the marker and end it with a period, so a bullet list
+  // isn't measured as one long sentence.
   const prose = body
     .split('\n')
     .filter((l) => l.trim() && !/^\s*(#|\||>)/.test(l))
+    .map((l) => {
+      const item = l.replace(/^\s*(?:[-*+]|\d+\.)\s+/, '')
+      return item !== l && !/[.!?:]\s*$/.test(item) ? `${item.trimEnd()}.` : item
+    })
     .join(' ')
     .replace(/\]\([^)]*\)/g, ']')
-  const sentences = prose.split(/(?<=[.!?])\s+(?=[A-Z0-9"“(])/).map((x) => x.trim()).filter(Boolean)
+  const sentences = prose.split(/(?<=[.!?:])\s+(?=[A-Z0-9"“(*_])/).map((x) => x.trim()).filter(Boolean)
   const lengths = sentences.map(words)
   const issues: string[] = []
   const seen = new Map<string, number>()

@@ -289,6 +289,15 @@ describe('copying, repetition and readability', () => {
     expect(readabilityIssues(runOn).join()).toMatch(/very long sentences/)
   })
 
+  it('measures each list item as its own sentence, not the whole list as one', () => {
+    const item = (l: number, i: number) => `- **Step ${i}:** Open settings page ${l} and switch option ${i} on for every account you use`
+    const lists = [1, 2, 3, 4].map((l) => [1, 2, 3, 4, 5].map((i) => item(l, i)).join('\n')).join('\n\nA short paragraph between lists.\n\n')
+    expect(readabilityIssues(lists)).toEqual([])
+    // A genuinely long list item still counts.
+    const longItems = Array.from({ length: 4 }, (_, i) => `- Item ${i} ${'word '.repeat(50)}end`).join('\n')
+    expect(readabilityIssues(longItems).join()).toMatch(/4 very long sentences/)
+  })
+
   it('holds an article whose prices or versions come from old pages', () => {
     const r = decideReview({
       report: { hardFailures: [], softFailures: [], externalSources: 3, unsupportedFigures: [], uncitedLinks: [] },
