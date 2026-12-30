@@ -1,0 +1,77 @@
+# Outside uptime check: the server's own watchdog can't send mail when the whole server is down,
+# so GitHub checks techsahi.com and the API every 10 minutes and emails when the site goes down
+# and when it recovers (only on a change, by comparing with the previous run's result).
+# Needs the repo secret RESEND_API_KEY (Settings → Secrets and variables → Actions).
+name: uptime
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+permissions:
+  actions: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      ALERT_TO: tejasvi.fast@gmail.com
+      ALERT_FROM: TechSahi uptime <hello@techsahi.com>
+    steps:
+      - name: Check the site and API (two tries, a minute apart)
+        id: check
+        run: |
+          check() {
+            site=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://techsahi.com/)
+            api=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://api.techsahi.com/health)
+          }
+          check
+          if [ "$site" != 200 ] || [ "$api" != 200 ]; then sleep 60; check; fi
+          echo "site=$site" >> "$GITHUB_OUTPUT"
+          echo "api=$api" >> "$GITHUB_OUTPUT"
+          if [ "$site" = 200 ] && [ "$api" = 200 ]; then echo "up=true" >> "$GITHUB_OUTPUT"; else echo "up=false" >> "$GITHUB_OUTPUT"; fi
+          echo "site $site, api $api"
+
+      - name: Previous result
+        id: prev
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prev=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow uptime.yml --status completed --limit 1 --json conclusion --jq '.[0].conclusion // "success"')
+          echo "conclusion=$prev" >> "$GITHUB_OUTPUT"
+          echo "previous run: $prev"
+
+      - name: Email on a change
+        env:
+          RESEND_API_KEY: ${{ secrets.RESEND_API_KEY }}
+          UP: ${{ steps.check.outputs.up }}
+          PREV: ${{ steps.prev.outputs.conclusion }}
+          SITE: ${{ steps.check.outputs.site }}
+          API: ${{ steps.check.outputs.api }}
+        run: |
+          if [ "$UP" = false ] && [ "$PREV" = success ]; then
+            subject="TechSahi is DOWN (site $SITE, API $API)"
+            text="GitHub's uptime check could not reach techsahi.com at $(date -u '+%Y-%m-%d %H:%M UTC'): site HTTP $SITE, API HTTP $API. If the whole server is down, start the VM from the Oracle Cloud console; otherwise the server's watchdog restarts the apps within minutes."
+          elif [ "$UP" = true ] && [ "$PREV" = failure ]; then
+            subject="TechSahi is back up"
+            text="techsahi.com and its API answered normally again at $(date -u '+%Y-%m-%d %H:%M UTC')."
+          else
+            echo "no change"; exit 0
+          fi
+          if [ -z "$RESEND_API_KEY" ]; then echo "::warning::RESEND_API_KEY secret is not set — cannot email"; exit 0; fi
+          jq -n --arg from "$ALERT_FROM" --arg to "$ALERT_TO" --arg subject "$subject" --arg text "$text" \
+            '{from: $from, to: [$to], subject: $subject, text: $text}' |
+            curl -sS -f -X POST https://api.resend.com/emails \
+              -H "Authorization: Bearer $RESEND_API_KEY" -H 'Content-Type: application/json' --data @- > /dev/null
+          echo "emailed: $subject"
+
+      # The run's result is the state the next run compares against: failed = site down.
+      - name: Record state
+        if: steps.check.outputs.up == 'false'
+        run: exit 1
