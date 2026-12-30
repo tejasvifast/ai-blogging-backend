@@ -10,7 +10,9 @@ import { host } from './webpage'
  * lose a finished article, so errors are logged, not thrown.
  */
 
-const MAX_TEXT = 30_000
+// Long docs pages (Python's What's New is ~115k chars) must be stored whole: the review checks
+// figures against this text, and a cut-off copy reads as "figure not on the cited page".
+const MAX_TEXT = 200_000
 const canonical = (url: string) => url.replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase()
 const date = (iso?: string) => (iso && !Number.isNaN(new Date(iso).getTime()) ? new Date(iso) : null)
 
