@@ -11,14 +11,32 @@ import { logger } from './logger'
  */
 // Factory so the cached client keeps its log-event generic — otherwise the
 // global widens to the base PrismaClient and $on() event names type as `never`.
-const createPrismaClient = () =>
-  new PrismaClient({
+const createPrismaClient = () => {
+  const client = new PrismaClient({
     log: [
       { level: 'query', emit: 'event' },
       { level: 'error', emit: 'event' },
       { level: 'warn', emit: 'event' },
     ],
   })
+  // A post's status or publish time changed (from any code path or script): drop the publish
+  // job's cached next-due time so it re-reads the database (modules/scheduler/nextDue.ts).
+  client.$use(async (params, next) => {
+    const result = await next(params)
+    if (params.model === 'Post' && touchesSchedule(params.action, params.args)) {
+      void import('../modules/scheduler/nextDue').then((m) => m.forgetNextDue()).catch(() => undefined)
+    }
+    return result
+  })
+  return client
+}
+
+function touchesSchedule(action: string, args: { data?: object } | undefined): boolean {
+  if (action === 'create' || action === 'createMany' || action === 'upsert') return true
+  if (action !== 'update' && action !== 'updateMany') return false
+  const data = args?.data ?? {}
+  return 'status' in data || 'scheduledFor' in data
+}
 
 const globalForPrisma = globalThis as unknown as {
   prisma: ReturnType<typeof createPrismaClient> | undefined

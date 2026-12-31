@@ -7,8 +7,12 @@ import { connectRedis, disconnectRedis } from './config/redis'
 import { closeQueues } from './queues'
 
 async function bootstrap(): Promise<void> {
-  // Fail fast if a core dependency is unreachable.
-  await connectDatabase()
+  // Start even if the database is unreachable (Prisma reconnects on the next query): crashing
+  // here only restart-loops the API, and /health/live then reports a dead process instead of
+  // /health reporting the database. Fail fast on Redis.
+  await connectDatabase().catch((err) =>
+    logger.error('Database unreachable at startup — serving anyway', { error: String(err).slice(0, 300) }),
+  )
   await connectRedis()
 
   const app = createApp()

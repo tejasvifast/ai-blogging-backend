@@ -1,6 +1,8 @@
 # Outside uptime check: the server's own watchdog can't send mail when the whole server is down,
 # so GitHub checks techsahi.com and the API every 10 minutes and emails when the site goes down
 # and when it recovers (only on a change, by comparing with the previous run's result).
+# The API check uses /health/live, which doesn't query the database: a query every 10 minutes
+# would keep Neon's compute awake (the server's watchdog checks the database hourly).
 # Needs the repo secret RESEND_API_KEY (Settings → Secrets and variables → Actions).
 name: uptime
 
@@ -29,7 +31,7 @@ jobs:
         run: |
           check() {
             site=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://techsahi.com/)
-            api=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://api.techsahi.com/health)
+            api=$(curl -s -o /dev/null -m 20 -w '%{http_code}' https://api.techsahi.com/health/live)
           }
           check
           if [ "$site" != 200 ] || [ "$api" != 200 ]; then sleep 60; check; fi
