@@ -129,8 +129,11 @@ async function processScheduler(job: Job): Promise<unknown> {
 }
 
 async function main(): Promise<void> {
-  // Workers need their own DB + Redis connections.
-  await connectDatabase()
+  // Workers need their own DB + Redis connections. Start even if the database is unreachable
+  // (as in server.ts): jobs that need it fail and retry, and restart-looping helps nothing.
+  await connectDatabase().catch((err) =>
+    logger.error('Database unreachable at startup — starting anyway', { error: String(err).slice(0, 300) }),
+  )
   await connectRedis()
 
   const workers: Worker[] = []
@@ -185,7 +188,10 @@ async function main(): Promise<void> {
 
   // Register fixed maintenance schedules + sync DB-defined generation crons.
   await registerMaintenanceSchedules()
-  await syncCronJobs()
+  // Schedulers already in Redis keep running if the database can't be read for the sync.
+  await syncCronJobs().catch((err) =>
+    logger.error('cron job sync skipped (database unreachable?)', { error: String(err).slice(0, 300) }),
+  )
 
   logger.info(
     `👷 Worker started (concurrency ${CONCURRENCY}) — queues: ${POST_GENERATION_QUEUE}, ${SCHEDULER_QUEUE}`,
