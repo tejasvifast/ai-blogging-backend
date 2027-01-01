@@ -261,6 +261,17 @@ describe('claim records', () => {
     expect(articleClaimStatus(claim({ text: 'Founded in 2009', figures: ['2009'] }), undefined, { ...fresh, publishedAt: '2020-03-01T00:00:00Z' }, NOW).status).toBe('VERIFIED')
   })
 
+  it('treats a figure tied to a past year as history, not a stale price', () => {
+    const old = { ...fresh, publishedAt: '2015-07-21T00:00:00Z' }
+    const status = (text: string) => articleClaimStatus(claim({ text }), undefined, old, NOW).status
+    expect(status('In 2012 an $80,000 DARPA grant paid for the cars')).toBe('VERIFIED')
+    expect(status('January 13, 2014 | Google will pay $3.2 billion for Nest')).toBe('VERIFIED')
+    // No year, a year after the source, or worded as still true: the source's age still counts.
+    expect(status('The kit costs $499')).toBe('OUTDATED')
+    expect(status('The 2024 model costs $499')).toBe('OUTDATED')
+    expect(status('Since 2012 the kit has cost $499')).toBe('OUTDATED')
+  })
+
   it('records research facts with their passage, and rejected ones with why', () => {
     const rows = researchClaimRows(
       { articleType: 'news', facts: [{ claim: 'Widget 3 has 12 cores.', source: 'https://acme.com/a', evidence: 'ships with 12 cores', evidenceVerified: true }], sources: [fresh], misconceptions: [], uncertainties: [] },

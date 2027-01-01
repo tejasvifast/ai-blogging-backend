@@ -33,6 +33,22 @@ const PRIMARY = new Set(['government', 'research', 'standards', 'official'])
 /** Figures that go stale: currency, percentages, versions. */
 const PERISHABLE = /[$£₹€]\s?\d|\d\s?(?:%|percent)|\bv?\d+\.\d+\.\d+\b/i
 
+/** Wording that presents a figure as still true, however old the year it names. */
+const ONGOING = /\b(?:since|currently|now|today|still|as of)\b/i
+
+/**
+ * A claim that ties its figure to a past year no later than its source's ("a $3.2 billion deal in
+ * 2014") reports history, not a current price, so the source's age doesn't make it stale.
+ */
+function historical(text: string, sourceDate: string, now: Date): boolean {
+  if (ONGOING.test(text)) return false
+  const sourceYear = new Date(sourceDate).getUTCFullYear()
+  return [...text.matchAll(/\b(?:19|20)\d{2}\b/g)].some((m) => {
+    const year = Number(m[0])
+    return year <= sourceYear && year < now.getUTCFullYear() - 1
+  })
+}
+
 const canonical = (url: string) => url.replace(/#.*$/, '').replace(/\/+$/, '').toLowerCase()
 const monthsSince = (iso: string, now: Date) => (now.getTime() - new Date(iso).getTime()) / (30.44 * 864e5)
 
@@ -78,7 +94,7 @@ export function articleClaimStatus(
       if (finding?.verdict === 'overstated') return { status: 'PARTIAL', confidence: 'MEDIUM', note: finding.why || 'overstated' }
       if (finding?.verdict === 'unsupported') return { status: 'PARTIAL', confidence: 'LOW', note: finding.why || 'figures on the page, but the claim goes further' }
       const dated = dateOf(source)
-      if (dated && PERISHABLE.test(claim.text) && monthsSince(dated, now) > OUTDATED_MONTHS) {
+      if (dated && PERISHABLE.test(claim.text) && monthsSince(dated, now) > OUTDATED_MONTHS && !historical(claim.text, dated, now)) {
         return { status: 'OUTDATED', confidence: 'MEDIUM', note: `source dated ${dated.slice(0, 10)} — confirm it's still current` }
       }
       const primary = source?.kind ? PRIMARY.has(source.kind) : false

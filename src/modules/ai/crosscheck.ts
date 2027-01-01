@@ -61,7 +61,8 @@ async function localJudge(claim: string, passage: string) {
       const res = await generate({
         provider: 'local',
         model: env.LOCAL_AI_HELPER_MODEL || env.LOCAL_AI_MODEL,
-        system: JUDGE_SYSTEM,
+        // Today's date, or the model calls sourced events after its training cutoff "future".
+        system: `Today's date is ${new Date().toISOString().slice(0, 10)}; dates up to today are in the past. ${JUDGE_SYSTEM}`,
         messages: [{ role: 'user', content: `CLAIM: ${claim}\n\nPASSAGE: """${passage}"""` }],
         maxTokens: 200,
         jsonSchema: CROSSCHECK_SCHEMA,

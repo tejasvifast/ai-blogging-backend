@@ -12,12 +12,18 @@ export function factCheckPrompt(args: {
   topic: string
   claims: Array<{ text: string; urls: string[] }>
   evidence: string
+  now?: Date
 }): ChatMessage[] {
   const list = args.claims.map((c, i) => `${i + 1}. ${c.text}${c.urls.length ? `  [cites: ${c.urls.join(', ')}]` : ''}`)
+  // Without today's date the model treats anything after its training cutoff as "in the future"
+  // and marks correctly sourced 2025–2027 events unsupported.
+  const today = (args.now ?? new Date()).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })
   return [
     {
       role: 'user',
-      content: `Article topic: "${args.topic}"
+      content: `Today's date is ${today}. Dates up to today are in the past, even if they are later than what you know. Never judge a claim by whether its date seems to be in the future — judge it only against the evidence.
+
+Article topic: "${args.topic}"
 
 RESEARCH EVIDENCE (facts with the sources they came from, and verbatim quotes where available):
 ${args.evidence}

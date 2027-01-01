@@ -5,6 +5,7 @@ import {
   pageCache,
   verifyClaims,
 } from '../../src/modules/ai/factcheck'
+import { factCheckPrompt } from '../../src/modules/ai/prompts/factcheck.prompt'
 
 const NIST = 'https://www.nist.gov/news/pqc'
 const DELL = 'https://www.dell.com/en-in/shop/xps-16'
@@ -91,5 +92,18 @@ describe('checkBenchmarks', () => {
     )
     expect(flagged).toHaveLength(2)
     expect(flagged[0]).toMatch(/3x faster/)
+  })
+})
+
+describe('factCheckPrompt', () => {
+  it("gives the judge today's date, so sourced events after its training cutoff aren't called future", () => {
+    const [msg] = factCheckPrompt({
+      topic: 'Nest end of support',
+      claims: [{ text: 'The Nest app retires on January 25, 2027', urls: [] }],
+      evidence: 'x',
+      now: new Date('2027-01-01T12:00:00Z'),
+    })
+    expect(msg!.content).toMatch(/^Today's date is January 1, 2027\./)
+    expect(msg!.content).toMatch(/Never judge a claim by whether its date seems to be in the future/)
   })
 })
