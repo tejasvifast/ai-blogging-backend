@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net'
 import { env } from '../../src/config/env'
 import { generate } from '../../src/modules/ai/providers'
 import { anthropicProvider } from '../../src/modules/ai/providers/anthropic.provider'
-import { parseFeed, rankTopics, type Feed } from '../../src/modules/ai/research.local'
+import { categoryFor, parseFeed, rankTopics, type Feed } from '../../src/modules/ai/research.local'
 
 const official: Feed = { name: 'Google', url: 'https://blog.google/rss/', category: 'technology', official: true }
 const press: Feed = { name: 'Ars', url: 'https://ars.example/rss', category: 'technology', official: false }
@@ -107,6 +107,20 @@ describe('feed research', () => {
     ]
     const ranked = rankTopics([...one, ...two], [], new Date('2026-12-22T00:00:00Z'))
     expect(ranked[0]!.title).toMatch(/Kernel 7\.2/)
+  })
+
+  it('files IoT stories under IoT, whichever feed they come from', () => {
+    const verge: Feed = { name: 'The Verge', url: 'https://www.theverge.com/rss/index.xml', category: 'gadgets', official: false }
+    const csa: Feed = { name: 'Connectivity Standards Alliance', url: 'https://csa-iot.org/feed/', category: 'iot', official: true }
+    const item = (title: string, feed: Feed, categories: string[] = []) => ({ title, categories, feed })
+    expect(categoryFor(item('Matter 1.5 adds cameras to the smart-home standard', verge))).toBe('iot')
+    expect(categoryFor(item('Ikea’s new hub supports Matter over Thread', verge))).toBe('iot')
+    expect(categoryFor(item('A cheaper doorbell camera', verge, ['Smart Home']))).toBe('iot')
+    expect(categoryFor(item('Raspberry Pi 6 announced', press))).toBe('iot')
+    expect(categoryFor(item('Alliance members meet in Geneva', csa))).toBe('iot')
+    // Not the standard: the word "matter" in an ordinary headline.
+    expect(categoryFor(item('AI chip war: why Nvidia, China and the US Matter', press))).toBe('technology')
+    expect(categoryFor(item('Pixel 12 review: the camera is what matters', verge))).toBe('gadgets')
   })
 })
 

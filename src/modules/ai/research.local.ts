@@ -15,7 +15,7 @@ import { normaliseFactSheet, sameCompany, type ResearchResult, type ResearchSour
  * quotes; a fact is kept only when its quote really appears in the text we fetched.
  */
 
-export type FeedCategory = 'technology' | 'coding-and-tech' | 'gadgets'
+export type FeedCategory = 'technology' | 'coding-and-tech' | 'gadgets' | 'iot'
 
 export interface Feed {
   name: string
@@ -43,6 +43,11 @@ export const FEEDS: Feed[] = [
   { name: 'Ars Technica', url: 'https://feeds.arstechnica.com/arstechnica/index', category: 'technology', official: false },
   { name: 'The Verge', url: 'https://www.theverge.com/rss/index.xml', category: 'gadgets', official: false },
   { name: 'TechCrunch', url: 'https://techcrunch.com/feed/', category: 'technology', official: false },
+  { name: 'Connectivity Standards Alliance', url: 'https://csa-iot.org/feed/', category: 'iot', official: true },
+  { name: 'Raspberry Pi', url: 'https://www.raspberrypi.com/news/feed/', category: 'iot', official: true },
+  { name: 'Arduino', url: 'https://blog.arduino.cc/feed/', category: 'iot', official: true },
+  { name: 'Home Assistant', url: 'https://www.home-assistant.io/atom.xml', category: 'iot', official: true },
+  { name: 'IoT Now', url: 'https://www.iot-now.com/feed/', category: 'iot', official: false },
 ]
 
 export interface FeedItem {
@@ -151,6 +156,17 @@ export function isNonTopic(item: Pick<FeedItem, 'title' | 'url' | 'categories'>)
   )
 }
 
+/** IoT stories from general feeds (a Verge piece on Matter belongs in IoT, not Gadgets). */
+const IOT_TERMS =
+  /\b(iot|internet of things|iiot|smart[- ]homes?|smart meters?|zigbee|z-wave|lorawan|nb-iot|lte-m|wi-fi halow|thread 1\.\d|raspberry pi|arduino|esp32|microcontrollers?|home assistant|connected devices?)\b/i
+/** "Matter" only as the smart-home standard, not "Why X matters" / "... Matter" in a title. */
+const MATTER_STANDARD = /\bMatter(?=[ -](\d|standard|devices?|support|controllers?|certifi|spec|bridges?|over|compatible|enabled)\b)/
+
+export function categoryFor(item: Pick<FeedItem, 'title' | 'categories' | 'feed'>): FeedCategory {
+  const texts = [item.title, ...item.categories]
+  return texts.some((t) => IOT_TERMS.test(t) || MATTER_STANDARD.test(t)) ? 'iot' : item.feed.category
+}
+
 /**
  * Group recent feed items into stories, drop ones TechSahi already covers, and rank:
  * independent coverage (distinct sites) first, then an official source, then recency.
@@ -174,7 +190,7 @@ export function rankTopics(items: FeedItem[], existingTitles: string[], now = ne
       const official = g.some((i) => i.feed.official)
       return {
         title: lead.title,
-        category: lead.feed.category,
+        category: categoryFor(lead),
         items: g,
         domains,
         official,
